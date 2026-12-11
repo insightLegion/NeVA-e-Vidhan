@@ -3,9 +3,10 @@
 
 Use: until the family is on scrape.s1d.me, the scrape workflow of the private repo insightLegion/neva-data runs this and
 commits the files there (trideep, 2026-12-11). Keep that repo under ~1 GB. No PDFs: one sitting can have 100+ MB of PDFs.
+Git packs these files about 6 times smaller (pilot: 11.5 MB of files = 1.9 MB packed), so the cap is on the files: 4,500 MB.
 
 A session file that exists is not read again, except the newest session of each house (new sittings and answers come there).
-An empty file = a session without sittings. Stops at NEVA_MAX_HOURS (default 5) or when OUT passes NEVA_MAX_MB (default 900).
+An empty file = a session without sittings. Stops at NEVA_MAX_HOURS (default 5) or when OUT passes NEVA_MAX_MB (default 4500).
 
 Run: python to_files.py OUT [house ...] [--sessions N]     (exit code 1 when a session failed; the files that are done stay)
 """
@@ -38,7 +39,7 @@ def main():
     ap.add_argument("--sessions", type=int, default=0, help="at most N sessions per house, newest first (0 = all)")
     a = ap.parse_args()
     deadline = time.time() + float(os.environ.get("NEVA_MAX_HOURS", "5")) * 3600
-    max_mb = float(os.environ.get("NEVA_MAX_MB", "900"))
+    max_mb = float(os.environ.get("NEVA_MAX_MB", "4500"))
     hub, failed = LocalHub(), 0
     for h in a.houses or list(HOUSES):
         sessions = HOUSES.get(h, {}).get("sessions", [])

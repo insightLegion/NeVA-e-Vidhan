@@ -95,13 +95,46 @@ questions act in their public role.
 The family is not on the hub yet, so nothing goes to the hub (trideep, 2026-12-11). `to_files.py` runs the same crawl without
 the hub. It writes one file per session, `<house>/<asm>-<sess>.jsonl`, one record per line (`{"id": ..., ...}`), sorted by id.
 
-- The files go to the private repo `insightLegion/neva-data`. Its `scrape` workflow checks out this repo, runs
-  `to_files.py`, and commits the files. Start it by hand: Actions, scrape, Run workflow (houses, and sessions per house).
+- The files go to the private repo `insightLegion/neva-data`. Its `scrape` workflow checks out this repo, lists the
+  sessions of the house again (`discover.py <house>`), runs `to_files.py`, and commits the files. Start it by hand:
+  Actions, scrape, Run workflow (houses, sessions per house, and the branch of this repo).
 - The repo is private because of the copyright policy above.
-- Limit: GitHub asks to keep a repo under 1 GB. `to_files.py` stops when the files pass 900 MB (`NEVA_MAX_MB`). The PDFs do
-  not go to GitHub.
+- Size: GitHub asks to keep a repo under 1 GB. Git packs these files about 6 times smaller: the 11.5 MB of pilot files pack
+  to 1.9 MB. `to_files.py` stops when the files pass 4,500 MB (`NEVA_MAX_MB`), about 730 MB in git. The PDFs do not go to
+  GitHub.
 - A session file that exists is not read again, except the newest session of each house. So a cut run goes on where it stopped.
 - The record ids and fields are the same as in the hub. The files can go to the hub later without a change.
+
+### Pilot (2026-12-11)
+
+Run 48724326702 of neva-data read the newest session of each of the 36 houses. All 37 jobs passed.
+
+- 6,527 records: 4,496 questions, 1,456 business, 394 papers, 19 debates and 162 sittings; 11,535,921 bytes of files.
+- 12 houses gave questions in their newest session: mpla 1,749, bla 928, jkla 616, hpvs 376, pvs 232, blc 172, asla 140,
+  dla 140, uplc 53, arla 44, tnla 25, raj 21. The other 24 houses gave none.
+- The crawl steps took 2,579 s for 756 requests: 3.41 s for each request, with the 2 s pause.
+- A check against the first pilot of the same day found no lost text. The first parser made 4 false questions (Assam) and
+  split tables inside business rows into false rows (Haryana, Punjab, Rajasthan). It also gave 127 records an id that
+  another record had. The code now prevents these errors.
+
+### A full run (estimate, 2026-12-11)
+
+| Item | Value | Source |
+|---|---|---|
+| Sessions | 2,404 (439 with no sitting) | `houses.json`, and the dates call for each session |
+| Sittings | 20,599 | the same calls |
+| Requests | 89,608: 3 for each session, 4 for each sitting | calculation |
+| Crawl time | about 85 hours (3.41 s for each request) | pilot |
+| Longest houses | raj 11 hours, gujarat 10.5 hours, hpvs 8 hours: more than one 5-hour job | calculation |
+| Files | about 1.5 to 2.3 GB | pilot bytes for each sitting, for all houses together or for each house |
+| In git | about 240 to 370 MB | the pilot files pack 6.2 times smaller |
+| Largest file | about 33 MB (mpla session 10-92, 32 sittings); GitHub refuses files over 100 MB | pilot rate of mpla |
+
+- The size is a high estimate. Many old sessions have sitting dates but no lists. All text records fit in one repo under 1 GB.
+- Actions time: about 5,100 minutes. GitHub Free gives an account $12 of Actions each month for private repos, about 2,000
+  Linux minutes. Public repos run free (docs.github.com/en/billing/reference/product-usage-included, 2026-12-11).
+- The sitting dates go from 1952 (raj, hpvs) to the sittings set for December 2026. In some houses the last sitting in
+  NeVA is old: arla 2020, tsla and tslc 2019, kla and klc 2021, kerala 2022, goa 2023.
 
 ## Check
 
@@ -132,6 +165,9 @@ The `check` workflow runs the tests and the scrape-check on every push.
 
 ## Not done
 
+- No full run. It needs about 85 hours of crawl time (see the estimate). trideep decides where it runs: the hub (free
+  minutes on a public `s1d-labs` repo), the box (`to_files.py` in tmux, then a push to neva-data), or the Actions of
+  neva-data (more than the free minutes of one month).
 - The code is on the branch `neva-scraper` (pull request #1 of insightLegion/NeVA-e-Vidhan). The merge to `main` waits for
   trideep. Until then, the scrape workflow of neva-data runs with `code_ref=neva-scraper`.
 - The family is not on scrape.s1d.me. trideep adds it: scrape.s1d.me, Runners, Families, Add a family, name `neva`. Then copy
