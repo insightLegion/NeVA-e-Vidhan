@@ -75,14 +75,19 @@ So this family collects nothing that the lab has already. It does not read the m
 | kind | record id | fields |
 |---|---|---|
 | `question` | `<house>/<asm>/<sess>/<sitting>/q/<S, U or SN><number>` | `question_no`, `subject`, `question`, `question_type`, `member`, `member_ac_no` (Bihar gives the seat number), `ministry`, `department`, `answer_pdf`, `answer_regional_pdf`, `row` |
-| `business` | `.../<sitting>/business/<row>` | `row` ("2.1"), `text`, `pdfs` |
-| `paper` | `.../<sitting>/paper/<row>` | `row` ("4.1.1"), `text`, `pdfs` |
+| `business` | `.../<sitting>/business/<n>` (`n`: place in the list, from 0) | `row` (the first cell: "2.1"; Haryana sometimes writes the mover there), `text`, `pdfs` |
+| `paper` | `.../<sitting>/paper/<n>` | `row` ("4.1.1"), `text`, `pdfs` |
 | `debate` | `.../<sitting>/debate/<n>` | `pdf` |
 | `sitting` | `<house>/<asm>/<sess>/<sitting>` | `counts` (questions, business, paper, debate) |
 | `document` (task `docs`) | `doc/pdf/<path>` | `url`, `of`, `record`, `key`, `bytes`, `sha256` |
 
 All records also have `house`, `assembly_id`, `session_id`, `session_name`, `sitting_id`, `sitting_date` (ISO) and
-`sitting_date_text`. The text of questions and business is in the language of the house (Hindi, Bengali, ...).
+`sitting_date_text`. The text of questions and business is in the language of the house (Hindi, Bengali, ...). The text
+keeps one line for each paragraph, list item or table row.
+
+Some questions and answers give the names of private persons (for example, the persons who received a grant). Do not
+publish these names. Do not make a list or a search of persons from these records (lab rule 3). The members who ask the
+questions act in their public role.
 
 ## Until the family is on scrape.s1d.me: records in GitHub
 
@@ -117,11 +122,16 @@ The `check` workflow runs the tests and the scrape-check on every push.
 | 2026-12-11 | Switch each session to English. | Dates become "07/Dec/2026" in every house. The text of the questions does not change. |
 | 2026-12-11 | One crawl item = one session. One docs item = one sitting. | A session takes 1 to 10 minutes. The PDFs of one session can take hours. |
 | 2026-12-11 | PDFs in their own project (target `cms.neva.gov.in`). | All houses keep their PDFs on that one host. One project caps the workers on it. |
-| 2026-12-11 | No proxy. | The house sites answer from Germany (the box). GitHub runners: see the first check run. |
+| 2026-12-11 | No proxy. | The house sites answer from Germany (the box) and from GitHub runners (the `check` workflow and the pilot, 2026-12-11). |
+| 2026-12-11 | Read only the top-level rows of a list. | Some questions hold a table (Assam). Its rows stay in the text of the question. They are not other questions. |
+| 2026-12-11 | The id of a business or paper record is its place in the list, not its first cell. | The first cells repeat in some houses (Haryana: "A MINISTER"; Rajasthan: "1" under each heading, or empty). |
+| 2026-12-11 | Read the date from the start of the date text. | Some houses add words after the date ("25/Sep/2026 2nd sitting"). |
 | 2026-12-11 | Records in a private GitHub repo until the family is on the hub; no PDFs there. | trideep's instruction; the copyright policy; the 1 GB limit. |
 
 ## Not done
 
+- The code is on the branch `neva-scraper` (pull request #1 of insightLegion/NeVA-e-Vidhan). The merge to `main` waits for
+  trideep. Until then, the scrape workflow of neva-data runs with `code_ref=neva-scraper`.
 - The family is not on scrape.s1d.me. trideep adds it: scrape.s1d.me, Runners, Families, Add a family, name `neva`. Then copy
   this code into `s1d-labs/neva` and run the setup workflow.
 - The `docs` project (PDFs) is not in `family.py`. It needs the sitting ids from the first crawl.

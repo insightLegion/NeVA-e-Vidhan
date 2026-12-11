@@ -171,8 +171,8 @@ def sitting_records(hub, s, house, asm, sess, did, dtext, name=""):
     for kind, path in (("business", "/Business/FetchDataListLobBySearch"), ("paper", "/Business/FetchDataListPapersToBeLaidBySearch")):
         page = get(hub, s, B + path, {**q, "SessDate": ""}, optional=True)
         rows = parse_items(page) if page else []
-        for k, x in enumerate(rows):
-            out.append((f"{pre}/{kind}/{x['row'] or k}", {"kind": kind, **common, **x}))
+        for k, x in enumerate(rows):  # id = place in the list: the row labels repeat in some houses (Haryana, Rajasthan)
+            out.append((f"{pre}/{kind}/{k}", {"kind": kind, **common, **x}))
         counts[kind] = len(rows) if page is not None else None
     page = get(hub, s, B + "/Business/FetchDataListVerbatimDebatesBySearch", q, optional=True)
     deb = parse_pdf_links(page) if page else []

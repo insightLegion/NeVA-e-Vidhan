@@ -80,3 +80,17 @@ def test_a_table_inside_a_question_stays_in_its_text():
     q = qs[1]
     assert q["member"] == "Abdur Rahim Ahmed" and q["department"] == "Election" and q["question_type"] == "UnStarred Questions"
     assert "মৃত্যু-ৰ বাবে কর্তন" in q["question"] and q["question"].endswith("কৰিবনে?")
+
+
+def test_record_ids_are_unique_when_row_labels_repeat(monkeypatch):
+    # Haryana writes the mover in the first cell ("A MINISTER"), Rajasthan repeats "1" under each heading or leaves it empty.
+    rep = "<table>" + "".join(f"<tr><td>{r}</td><td>item {k}</td></tr>" for k, r in enumerate(["A MINISTER", "A MINISTER", "", "3"])) + "</table>"
+    pages = {"/Home/DigitalLibrarySearchList": page("hp-questions.html"), "/Business/FetchDataListLobBySearch": rep,
+             "/Business/FetchDataListPapersToBeLaidBySearch": rep, "/Business/FetchDataListVerbatimDebatesBySearch": page("hp-debate.html")}
+    monkeypatch.setattr(crawl, "get", lambda hub, s, url, params=None, optional=False: pages[url.split(".gov.in")[1]])
+    out = crawl.sitting_records(None, None, "hrla", 15, 8, 410, "16/Nov/2026")
+    ids = [rid for rid, _ in out]
+    assert len(ids) == len(set(ids))
+    assert [rid for rid, d in out if d["kind"] == "business"] == [f"hrla/15/8/410/business/{k}" for k in range(4)]
+    assert [d["row"] for _, d in out if d["kind"] == "paper"] == ["A MINISTER", "A MINISTER", "", "3"]
+    assert out[-1] == ("hrla/15/8/410", {**out[-1][1], "kind": "sitting", "sitting_date": "2026-11-16"})
