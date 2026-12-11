@@ -31,7 +31,7 @@ So this family collects nothing that the lab has already. It does not read the m
 - 38 hosts in all: the 36 house sites linked from https://neva.gov.in/Home/NeVA (2026-12-11), plus `jhla` (Jharkhand) and
   `jkla` (J&K), which civic-officials reads. The catalogue counts 78 hosts: each house also has a `cms<house>` host, which is the
   login of the house staff. This family does not use those hosts.
-- The house sites answer from Germany (the box) with no proxy. `neva.gov.in` itself answers only from India (it is not used).
+- The house sites answer the box (an Indian IP) and GitHub runners with no proxy. `neva.gov.in` itself answers only from India (it is not used).
 - No login, no captcha. The pages are ASP.NET; the site keeps the house and the language in a session cookie. The first request
   to the home page sets it. Without it, the dates call gives an empty list.
 - The family reads the HTML fragments that the site's own pages load:
@@ -52,7 +52,7 @@ So this family collects nothing that the lab has already. It does not read the m
   Some houses list sessions but no questions. The first full run will give the counts per house.
 - Terms: the copyright policy of neva.gov.in says: "Contents of this website may not be reproduced partially or fully, without
   due permission from Ministry of Parliamentary Affairs, Government of India. If referred to as a part of another website, the
-  source must be appropriately acknowledged." So the records stay in private storage. Reports cite NeVA as the source.
+  source must be appropriately acknowledged." So the records stay in private storage, except during the full run (trideep's decision). Reports cite NeVA as the source.
 
 ## Projects and tasks
 
@@ -165,7 +165,7 @@ The `check` workflow runs the tests and the scrape-check on every push.
 | 2026-12-11 | Switch each session to English. | Dates become "07/Dec/2026" in every house. The text of the questions does not change. |
 | 2026-12-11 | One crawl item = one session. One docs item = one sitting. | A session takes about 2 minutes on average, and not more than about 19 minutes (raj 1-5, 84 sittings; estimate). The PDFs of one session can take hours. |
 | 2026-12-11 | PDFs in their own project (target `cms.neva.gov.in`). | All houses keep their PDFs on that one host. One project caps the workers on it. |
-| 2026-12-11 | No proxy. | The house sites answer from Germany (the box) and from GitHub runners (the `check` workflow and the pilot, 2026-12-11). |
+| 2026-12-11 | No proxy. | The house sites answer the box and GitHub runners (the `check` workflow and the pilot, 2026-12-11). |
 | 2026-12-11 | The question fields have the names of the parliament families: `number`, `type`, `members`, `subject`, `question_text`, `ministry`, `pdf`, `date`. | FAMILIES.md gives `parliament-ls` and `parliament-rs` as the model for the record shape. With the same names, one query can read the three sources. |
 | 2026-12-11 | Read only the top-level rows of a list. | Some questions hold a table (Assam). Its rows stay in the text of the question. They are not other questions. |
 | 2026-12-11 | The id of a business or paper record is its place in the list, not its first cell. | The first cells repeat in some houses (Haryana: "A MINISTER"; Rajasthan: "1" under each heading, or empty). |
