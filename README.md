@@ -1,49 +1,133 @@
-# family-template
+# neva
 
-Start a new scraping family for the s1d-labs pool. A family is one kind of site (or one platform many sites share); the pool runs
-its code on members' GitHub Actions minutes. This template is a complete, working family for
-[books.toscrape.com](https://books.toscrape.com) (a public site made for scraping practice): copy it, then change it.
+Scraper family for NeVA, the National e-Vidhan Application of the state legislatures (catalogue id L03). Each house has its own
+site, `<house>.neva.gov.in`. The family collects, for each sitting of each session:
 
-## Make your family
+- the questions (starred, unstarred, short notice): number, subject, text, member, ministry, department, and the link to the
+  answer PDF;
+- the list of business (agenda items, with their PDFs);
+- the papers laid on the table (with their PDFs);
+- the verbatim debate PDF;
+- one `sitting` record with the date and the counts.
 
-1. Ask the hub owner to **add the family** on [scrape.s1d.me/runners](https://scrape.s1d.me/runners) (name, what it scrapes, owner).
-   The hub creates `s1d-labs/<family>` from this template, names the family in `scrape.json`, and makes the owner admin
-   (with the GitHub account they added on home.s1d.me).
-2. Clone it: `gh repo clone s1d-labs/<family>`.
-3. In your repo:
-   - `scrape.json`: set `"family"` to the family name; list your tasks (one command each) and setup steps.
-   - `family.py`: your projects (one queue of work per site), their target hosts, the env your command needs, the queue items,
-     and the health checks.
-   - `crawl.py` (or whatever your tasks run): the scraper.
-   - `README.md`: replace this text with your family's own: what it scrapes, its projects and tasks, and how to run the check.
-     Delete `crawl.py`, `tests/pages/catalogue-page-1.html` and the example test when your own task replaces them.
-4. **Check it**: `scrape-check` in the repo (needs `pip install "scrape-hub-client @ git+https://github.com/s1d-labs/runner@sdk-stable#subdirectory=sdk"`).
-   It runs your setup and task against a local stand-in hub on 3 real items and says what works. The **check** workflow runs it
-   (and `tests/`) on every push.
-5. Run the **setup** workflow (Actions → setup → Run workflow). It registers the projects, puts them in the pool and registers
-   the health checks.
-6. The hub starts runs in members' accounts when the pool is on and there is work. Watch it on scrape.s1d.me.
+The answers are in the PDFs. The `docs` task puts the PDFs in the bucket (see "Projects and tasks").
 
-## What your code gets
+## Already in the lab (checked 2026-12-11)
 
-The pool worker ([s1d-labs/runner](https://github.com/s1d-labs/runner)) checks out this repo at `main`, runs the `setup` steps from
-`scrape.json`, and for each assignment runs the task's command here with:
+| Where | What | Count |
+|---|---|---|
+| scrape_hub `projects` | No project on a `neva.gov.in` host. `delhi-sites-assembly` (city-sites) reads delhiassembly.delhi.gov.in, which is not NeVA. | 0 NeVA projects |
+| scrape_hub `civic-officials-depts` | Member lists of 9 houses (arla, gujarat, hpvs, hrla, jhla, jkla, pvs, uplc, wbla), read by `civic-officials/dforms/_leg_neva.py`. Members only: no questions, business or debates. | 945 records |
+| `civic` database | `civic.legislator`: the same members. | not counted |
+| `archive` family | Some NeVA HTML pages (home pages, contact directory, question landing pages, captured 2026-11-05 and 2026-11-06). No question lists. The box role cannot read `archive.capture`, so there is no count. | not counted |
+| `parliament` family | Lok Sabha and Rajya Sabha questions. Not the state houses. | not counted |
+| `tender_dash.sources`, the `ws_*` databases | No NeVA source or table. | 0 |
+| s1d-labs repos | `civic-officials` (member lists) and `archive/targets/*.txt` (host names). No question scraper. | |
 
-| Variable | What |
+So this family collects nothing that the lab has already. It does not read the member lists again.
+
+## The source
+
+- 38 hosts in all: the 36 house sites linked from https://neva.gov.in/Home/NeVA (2026-12-11), plus `jhla` (Jharkhand) and
+  `jkla` (J&K), which civic-officials reads. The catalogue counts 78 hosts: each house also has a `cms<house>` host, which is the
+  login of the house staff. This family does not use those hosts.
+- The house sites answer from Germany (the box) with no proxy. `neva.gov.in` itself answers only from India (it is not used).
+- No login, no captcha. The pages are ASP.NET; the site keeps the house and the language in a session cookie. The first request
+  to the home page sets it. Without it, the dates call gives an empty list.
+- The family reads the HTML fragments that the site's own pages load:
+
+| Call | Gives |
 |---|---|
-| `SCRAPE_POOL_PROJECT` | the project to work on |
-| `SCRAPE_JOB_INDEX`, `SCRAPE_TOTAL_JOBS` | this worker's slice |
-| `SCRAPE_MAX_HOURS` | how long the command may run |
-| `SCRAPE_HUB_URL` | the hub |
-| your project's `env` | e.g. `SITE` |
+| `/Questions/FetchDataList?LstItem=0&Type=0` | the assemblies of the house (a `<select>`) and the sessions of the current assembly |
+| `/Questions/SessionList?AssemblyId=A` (JSON) | the sessions of an assembly |
+| `/Home/SessionChangeNew?AssemblyId=A&SessionId=S` (JSON) | the sitting dates of a session |
+| `/Home/DigitalLibrarySearchList?AssId&SessId&filterType=0&sesiondatetid=D` | all questions of a sitting (`filterType` is the question type: 0 all, 1 starred, 2 unstarred, 3 short notice) |
+| `/Business/FetchDataListLobBySearch?AssId&SessId&SessDateId=D` | the list of business |
+| `/Business/FetchDataListPapersToBeLaidBySearch?...` | the papers laid |
+| `/Business/FetchDataListVerbatimDebatesBySearch?AssId&SessId&SessDateId` | the debate PDF |
+| `/Home/ChangeInEngCulture?lang=7C4F28F6-...&langCulCode=en-US` | English labels and dates ("07/Dec/2026") |
 
-Use `scrape_hub_client` (`HubClient`) to claim queue items, store records, upload files and report counters. Exit when there is
-nothing left; the worker then asks the hub for the next assignment.
+- The PDFs are on one shared host, `cms.neva.gov.in/NeVA/<STATE>/FileStructures/...`.
+- The houses fill the system in different amounts. Himachal (hpvs) and Bihar (bla) give full question lists with answer PDFs.
+  Some houses list sessions but no questions. The first full run will give the counts per house.
+- Terms: the copyright policy of neva.gov.in says: "Contents of this website may not be reproduced partially or fully, without
+  due permission from Ministry of Parliamentary Affairs, Government of India. If referred to as a part of another website, the
+  source must be appropriately acknowledged." So the records stay in private storage. Reports cite NeVA as the source.
 
-## Rules (the full contract is in CLAUDE.md, written for people and for Claude Code)
+## Projects and tasks
 
-- **Be polite.** Use `hub.settings["threads"]` and `delay_ms`, idle while `hub.settings["paused"]`, and report `n_http` and
-  `t_http_s` for every request and `http_<code>` / `http_error` for failures: the hub throttles you from these.
-- **Files go through the hub** (`hub.upload_many`): it signs each upload into the family's bucket (500 GB per member) and stops at
-  the cap. Never put storage keys in this repo.
-- **Public data only**; read the site's terms first. See the team docs on home.s1d.me (Scraping rules).
+- One project per house: `neva-<house>`, target `<house>.neva.gov.in`. One queue item per session (key `<asm>-<sess>`).
+- The newest session of each house gets the ISO week in its key (`14-13@2026w50`). The weekly setup run then collects it again,
+  because new sittings and answers come there. Older sessions are collected once.
+- `discover.py` lists the sessions into `houses.json`. The setup workflow runs it every Monday (02:30 UTC) before
+  `setup_family.py`. A house that does not answer keeps its committed entry.
+- Task `crawl` (`python crawl.py`): one session. For each sitting: 4 requests (questions, business, papers, debate). Each item
+  starts with 3 requests (home page, English, dates).
+- Task `docs` (`python crawl.py docs`): one sitting. It reads the 4 lists again and puts every PDF that they link in the
+  bucket (`pdf/<STATE>/FileStructures/...`), with one `document` record each (URL, size, sha256). The project for it is not in
+  `family.py` yet: it needs one item per sitting, and the sitting ids come from the `sitting` records of the first crawl. One
+  Himachal sitting (2026-11-21) gave 81 PDFs, 145 MB, in 232 s.
+- Speed (lab rule 4): `max_workers=2`, `threads=1`, `delay_ms=2000`. The task also waits at least 2 s after each request.
+  A 403, 429 or 503 answer, or no answer, fails the item; the hub retries it later.
+
+### Records
+
+| kind | record id | fields |
+|---|---|---|
+| `question` | `<house>/<asm>/<sess>/<sitting>/q/<S, U or SN><number>` | `question_no`, `subject`, `question`, `question_type`, `member`, `member_ac_no` (Bihar gives the seat number), `ministry`, `department`, `answer_pdf`, `answer_regional_pdf`, `row` |
+| `business` | `.../<sitting>/business/<row>` | `row` ("2.1"), `text`, `pdfs` |
+| `paper` | `.../<sitting>/paper/<row>` | `row` ("4.1.1"), `text`, `pdfs` |
+| `debate` | `.../<sitting>/debate/<n>` | `pdf` |
+| `sitting` | `<house>/<asm>/<sess>/<sitting>` | `counts` (questions, business, paper, debate) |
+| `document` (task `docs`) | `doc/pdf/<path>` | `url`, `of`, `record`, `key`, `bytes`, `sha256` |
+
+All records also have `house`, `assembly_id`, `session_id`, `session_name`, `sitting_id`, `sitting_date` (ISO) and
+`sitting_date_text`. The text of questions and business is in the language of the house (Hindi, Bengali, ...).
+
+## Until the family is on scrape.s1d.me: records in GitHub
+
+The family is not on the hub yet, so nothing goes to the hub (trideep, 2026-12-11). `to_files.py` runs the same crawl without
+the hub. It writes one file per session, `<house>/<asm>-<sess>.jsonl`, one record per line (`{"id": ..., ...}`), sorted by id.
+
+- The files go to the private repo `insightLegion/neva-data`. Its `scrape` workflow checks out this repo, runs
+  `to_files.py`, and commits the files. Start it by hand: Actions, scrape, Run workflow (houses, and sessions per house).
+- The repo is private because of the copyright policy above.
+- Limit: GitHub asks to keep a repo under 1 GB. `to_files.py` stops when the files pass 900 MB (`NEVA_MAX_MB`). The PDFs do
+  not go to GitHub.
+- A session file that exists is not read again, except the newest session of each house. So a cut run goes on where it stopped.
+- The record ids and fields are the same as in the hub. The files can go to the hub later without a change.
+
+## Check
+
+```
+python -m venv ~/.venvs/neva && ~/.venvs/neva/bin/pip install -r requirements.txt pytest \
+  "scrape-hub-client @ git+https://github.com/s1d-labs/runner@sdk-stable#subdirectory=sdk"
+~/.venvs/neva/bin/python -m pytest tests -q                  # parsers, on saved pages
+~/.venvs/neva/bin/scrape-check --items 1 --project neva-hpvs  # setup and one session against a local stand-in hub
+~/.venvs/neva/bin/python crawl.py --local hpvs 14 13          # one session, records to stdout
+```
+
+The `check` workflow runs the tests and the scrape-check on every push (not on the `data` branch).
+
+## Decisions
+
+| Date | Decision | Why |
+|---|---|---|
+| 2026-12-11 | Read the Digital Library question list per sitting, not the "Questions" page. | It gives all question types in one call, with English member, ministry and department names. |
+| 2026-12-11 | Switch each session to English. | Dates become "07/Dec/2026" in every house. The text of the questions does not change. |
+| 2026-12-11 | One crawl item = one session. One docs item = one sitting. | A session takes 1 to 10 minutes. The PDFs of one session can take hours. |
+| 2026-12-11 | PDFs in their own project (target `cms.neva.gov.in`). | All houses keep their PDFs on that one host. One project caps the workers on it. |
+| 2026-12-11 | No proxy. | The house sites answer from Germany (the box). GitHub runners: see the first check run. |
+| 2026-12-11 | Records in a private GitHub repo until the family is on the hub; no PDFs there. | trideep's instruction; the copyright policy; the 1 GB limit. |
+
+## Not done
+
+- The family is not on scrape.s1d.me. trideep adds it: scrape.s1d.me, Runners, Families, Add a family, name `neva`. Then copy
+  this code into `s1d-labs/neva` and run the setup workflow.
+- The `docs` project (PDFs) is not in `family.py`. It needs the sitting ids from the first crawl.
+- No OCR or PDF text. Some answer PDFs are scans.
+- Bulletins: `/Business/FetchDataListBulletinBySearch` answers HTTP 500 in Himachal. Not collected.
+- Bills and committee reports have their own pages (`/Bill`, `/Committee`). Not collected.
+- `hla.neva.gov.in` does not answer (connection error, 2026-12-11). `mhlc.neva.gov.in` answers HTTP 500 for the session list.
+- Members (the `member` field) are names as the house writes them. No link to candidate or MLA ids yet. Bihar gives the
+  seat number (`member_ac_no`).
