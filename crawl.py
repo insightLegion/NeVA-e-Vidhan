@@ -27,7 +27,8 @@ from scrape_hub_client import HubClient, LocalHub, stop_flag, timed_get
 
 PROJECT = os.environ.get("SCRAPE_POOL_PROJECT", "")
 DOCS = False                                         # True for the `docs` task (python crawl.py docs)
-DEADLINE = time.time() + float(os.environ.get("SCRAPE_MAX_HOURS", "1")) * 3600 - 900     # claim margin: a long session takes ~10 min
+BUDGET = float(os.environ.get("SCRAPE_MAX_HOURS", "1")) * 3600
+DEADLINE = time.time() + BUDGET - min(900, BUDGET / 3)  # no new claim in the last 15 min: a long session takes ~10 min
 UA = "s1d-labs scraper (https://github.com/s1d-labs)"
 LANG_EN = "7C4F28F6-02FC-4627-993D-E255037531AD"      # the same GUID on every house site (checked on 6 hosts, 2026-12-11)
 
@@ -239,6 +240,9 @@ def main():
                 time.sleep(30)
                 continue
             items = hub.claim(1, steal=True, retry_failed=True)
+            if not items and hub.settings.get("paused"):  # the claim answer carries the pause: wait, the queue is not empty
+                time.sleep(10)
+                continue
             if not items:
                 break
             it = items[0]
