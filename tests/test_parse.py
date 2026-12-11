@@ -54,3 +54,20 @@ def test_debate_pdf_once():
 
 def test_question_type_codes():
     assert [crawl.qtype_code(c) for c in ("Starred Questions", "UnStarred Questions", "Short Notice Questions", "")] == ["S", "U", "SN", "X"]
+
+
+def test_bucket_path_and_pdf_links():
+    u = "https://cms.neva.gov.in/NeVA/HPVS/FileStructures//PaperLaid/14/13/Signed/14_13_S_35818_V1_signed.pdf"
+    assert crawl.bucket_path(u) == "pdf/HPVS/FileStructures/PaperLaid/14/13/Signed/14_13_S_35818_V1_signed.pdf"
+    assert crawl.bucket_path("https://cms.neva.gov.in/NeVA/BR/a b/../x(1).pdf") == "pdf/BR/a_b/x_1_.pdf"
+    rows = [("q1", {"kind": "question", "answer_pdf": u, "answer_regional_pdf": None}),
+            ("p1", {"kind": "paper", "pdfs": [u, "https://cms.neva.gov.in/NeVA/HPVS/x.pdf"]}),
+            ("d1", {"kind": "debate", "pdf": "https://cms.neva.gov.in/NeVA/HPVS/8.pdf"}), ("s", {"kind": "sitting"})]
+    assert [(k, r) for _, k, r in crawl.pdf_links(rows)] == [("question", "q1"), ("paper", "p1"), ("debate", "d1")]
+
+
+def test_session_order_puts_the_current_assembly_first():
+    import discover
+    s = [[1957, 6, "Territorial Council"], [13, 9, "a"], [14, 12, "b"], [14, 13, "c"], [12, 1, "d"]]
+    assert discover.order(s, 14) == [[14, 13, "c"], [14, 12, "b"], [13, 9, "a"], [12, 1, "d"], [1957, 6, "Territorial Council"]]
+    assert discover.order(s, None)[0] == [14, 13, "c"]

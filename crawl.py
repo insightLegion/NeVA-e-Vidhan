@@ -9,6 +9,9 @@ four HTML fragments that the house site's own pages load:
 The site keeps the language in the session; the task switches it to English first, so dates read "07/Dec/2026". The text of
 questions stays in the language the house wrote it in.
 
+The `docs` task (python crawl.py docs) takes one sitting {"house", "asm", "sess", "sitting", "date"}, reads the same lists and
+puts every PDF that they link in the bucket, one `document` record each. to_files.py runs the crawl without the hub.
+
 Try it without the hub: python crawl.py --local hpvs 14 13
 """
 import json
@@ -23,8 +26,9 @@ from bs4 import BeautifulSoup
 from scrape_hub_client import HubClient, LocalHub, stop_flag, timed_get
 
 PROJECT = os.environ.get("SCRAPE_POOL_PROJECT", "")
+DOCS = False                                         # True for the `docs` task (python crawl.py docs)
 DEADLINE = time.time() + float(os.environ.get("SCRAPE_MAX_HOURS", "1")) * 3600 - 900     # claim margin: a long session takes ~10 min
-UA = "s1d-labs scraper (https://github.com/s1d-labs/neva)"
+UA = "s1d-labs scraper (https://github.com/s1d-labs)"
 LANG_EN = "7C4F28F6-02FC-4627-993D-E255037531AD"      # the same GUID on every house site (checked on 6 hosts, 2026-12-11)
 
 
@@ -133,40 +137,89 @@ def english(hub, s, house):
     get(hub, s, base(house) + "/Home/ChangeInEngCulture", {"lang": LANG_EN, "langCulCode": "en-US"})
 
 
-def session_records(hub, s, p):
-    """[(record_id, data)] of one session: one 'sitting' record per date plus its questions, business, papers and debates."""
-    house, asm, sess = p["house"], p["asm"], p["sess"]
-    B = base(house)
-    english(hub, s, house)
-    js = json.loads(get(hub, s, B + "/Home/SessionChangeNew", {"AssemblyId": asm, "SessionId": sess}))
-    out = []
-    for did, dtext in parse_dates(js):
-        q = {"AssId": asm, "SessId": sess, "SessDateId": did}
-        common = {"house": house, "assembly_id": asm, "session_id": sess, "session_name": p.get("name", ""),
-                  "sitting_id": did, "sitting_date": iso(dtext), "sitting_date_text": dtext}
-        pre = f"{house}/{asm}/{sess}/{did}"
-        qs = parse_questions(get(hub, s, B + "/Home/DigitalLibrarySearchList",
-                                 {"AssId": asm, "SessId": sess, "filterType": 0, "sesiondatetid": did, "searchText": ""}))
-        seen = set()
-        for x in qs:
-            rid = f"{pre}/q/{qtype_code(x['question_type'])}{x['question_no'] or 'r' + x['row']}"
-            rid = rid if rid not in seen else f"{rid}-r{x['row']}"
-            seen.add(rid)
-            out.append((rid, {"kind": "question", **common, **x}))
-        counts = {"questions": len(qs)}
-        for kind, path in (("business", "/Business/FetchDataListLobBySearch"), ("paper", "/Business/FetchDataListPapersToBeLaidBySearch")):
-            page = get(hub, s, B + path, {**q, "SessDate": ""}, optional=True)
-            rows = parse_items(page) if page else []
-            for k, x in enumerate(rows):
-                out.append((f"{pre}/{kind}/{x['row'] or k}", {"kind": kind, **common, **x}))
-            counts[kind] = len(rows) if page is not None else None
-        page = get(hub, s, B + "/Business/FetchDataListVerbatimDebatesBySearch", q, optional=True)
-        deb = parse_pdf_links(page) if page else []
-        for k, url in enumerate(deb):
-            out.append((f"{pre}/debate/{k}", {"kind": "debate", **common, "pdf": url}))
-        counts["debate"] = len(deb)
-        out.append((pre, {"kind": "sitting", **common, "counts": counts}))
+def sitting_records(hub, s, house, asm, sess, did, dtext, name=""):
+    """[(record_id, data)] of one sitting: its questions, business, papers and debates, then the 'sitting' record itself."""
+    B, q = base(house), {"AssId": asm, "SessId": sess, "SessDateId": did}
+    common = {"house": house, "assembly_id": asm, "session_id": sess, "session_name": name,
+              "sitting_id": did, "sitting_date": iso(dtext), "sitting_date_text": dtext}
+    pre = f"{house}/{asm}/{sess}/{did}"
+    out, seen = [], set()
+    qs = parse_questions(get(hub, s, B + "/Home/DigitalLibrarySearchList",
+                             {"AssId": asm, "SessId": sess, "filterType": 0, "sesiondatetid": did, "searchText": ""}))
+    for x in qs:
+        rid = f"{pre}/q/{qtype_code(x['question_type'])}{x['question_no'] or 'r' + x['row']}"
+        rid = rid if rid not in seen else f"{rid}-r{x['row']}"
+        seen.add(rid)
+        out.append((rid, {"kind": "question", **common, **x}))
+    counts = {"questions": len(qs)}
+    for kind, path in (("business", "/Business/FetchDataListLobBySearch"), ("paper", "/Business/FetchDataListPapersToBeLaidBySearch")):
+        page = get(hub, s, B + path, {**q, "SessDate": ""}, optional=True)
+        rows = parse_items(page) if page else []
+        for k, x in enumerate(rows):
+            out.append((f"{pre}/{kind}/{x['row'] or k}", {"kind": kind, **common, **x}))
+        counts[kind] = len(rows) if page is not None else None
+    page = get(hub, s, B + "/Business/FetchDataListVerbatimDebatesBySearch", q, optional=True)
+    deb = parse_pdf_links(page) if page else []
+    for k, url in enumerate(deb):
+        out.append((f"{pre}/debate/{k}", {"kind": "debate", **common, "pdf": url}))
+    counts["debate"] = len(deb)
+    out.append((pre, {"kind": "sitting", **common, "counts": counts}))
     return out
+
+
+def session_records(hub, s, p):
+    """[(record_id, data)] of one session (a crawl item): every sitting of it."""
+    house, asm, sess = p["house"], p["asm"], p["sess"]
+    english(hub, s, house)
+    js = json.loads(get(hub, s, base(house) + "/Home/SessionChangeNew", {"AssemblyId": asm, "SessionId": sess}))
+    return [r for did, dtext in parse_dates(js) for r in sitting_records(hub, s, house, asm, sess, did, dtext, p.get("name", ""))]
+
+
+def pdf_links(rows):
+    """[(url, kind, record_id)] of every PDF that the records of a sitting point to, each URL once."""
+    out = {}
+    for rid, d in rows:
+        for u in [d.get("answer_pdf"), d.get("answer_regional_pdf"), d.get("pdf"), *d.get("pdfs", [])]:
+            if u and u.startswith("http") and u not in out:
+                out[u] = (u, d["kind"], rid)
+    return list(out.values())
+
+
+def bucket_path(url):
+    """'https://cms.neva.gov.in/NeVA/HPVS/FileStructures//PaperLaid/14/13/Signed/x.pdf' -> 'pdf/HPVS/FileStructures/PaperLaid/14/13/Signed/x.pdf'."""
+    path = re.sub(r"^https?://[^/]+/(?:NeVA/)?", "", url.split("?")[0])
+    return "pdf/" + "/".join(re.sub(r"[^A-Za-z0-9._-]", "_", seg) for seg in path.split("/") if seg not in ("", ".", ".."))
+
+
+def sitting_docs(hub, s, p):
+    """(records, n_pdf) of one docs item: the sitting's PDFs into the bucket, one 'document' record each."""
+    house, asm, sess, did = p["house"], p["asm"], p["sess"], p["sitting"]
+    english(hub, s, house)
+    rows = sitting_records(hub, s, house, asm, sess, did, p.get("date", ""))
+    out, batch = [], []
+    for url, kind, rid in pdf_links(rows):
+        r = timed_get(hub, s, url, timeout=120, headers={"User-Agent": UA})
+        time.sleep(max(2.0, hub.settings.get("delay_ms", 2000) / 1000))
+        if r is None or r.status_code in (403, 429, 503):
+            raise Unreachable(f"pdf: {'no answer' if r is None else r.status_code}")
+        if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+            hub.failure("pdf_missing", url, f"HTTP {r.status_code}, {len(r.content)} bytes", record=rid)
+            continue
+        batch.append((bucket_path(url), r.content, "application/pdf", url, kind, rid))
+        if len(batch) >= 20:
+            out += upload(hub, batch, p)
+            batch = []
+    return out + upload(hub, batch, p)
+
+
+def upload(hub, batch, p):
+    if not batch:
+        return []
+    done = hub.upload_many([(path, body, ct) for path, body, ct, *_ in batch])
+    return [(f"doc/{f['path']}", {"kind": "document", "house": p["house"], "assembly_id": p["asm"], "session_id": p["sess"],
+                                  "sitting_id": p["sitting"], "sitting_date": iso(p.get("date", "")), "url": url, "of": kind,
+                                  "record": rid, "key": f["key"], "bytes": f["bytes"], "sha256": f["sha256"]})
+            for f, (_, _, _, url, kind, rid) in zip(done, batch)]
 
 
 def local(house, asm, sess):
@@ -190,7 +243,7 @@ def main():
                 break
             it = items[0]
             try:
-                rows = session_records(hub, requests.Session(), it["payload"])
+                rows = (sitting_docs if DOCS else session_records)(hub, requests.Session(), it["payload"])
             except (Unreachable, ValueError) as e:      # ValueError: the dates call did not return JSON
                 hub.complete([it["key"]], "failed", error=str(e)[:200])
                 continue
@@ -207,6 +260,7 @@ def main():
 
 
 if __name__ == "__main__":
+    DOCS = sys.argv[1:2] == ["docs"]
     if sys.argv[1:2] == ["--local"]:
         local(*sys.argv[2:5])
     else:
