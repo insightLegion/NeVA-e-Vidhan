@@ -45,14 +45,28 @@ def clean(s):
     return re.sub(r"[ \t\r\f\v ]+", " ", s or "").strip()
 
 
+BLOCKS = ["p", "div", "tr", "li", "table", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+
 def text(el):
-    """Text of a cell, one line per paragraph."""
+    """Text of a cell, one line per paragraph, table row or <br> (a table inside a question stays in its text). Line breaks
+    of the HTML source are spaces."""
     if el is None:
         return ""
     for br in el.find_all("br"):
-        br.replace_with("\n")
-    lines = [p.get_text(" ") for p in el.find_all("p")] if el.find("p") else el.get_text(" ").split("\n")
-    return "\n".join(x for x in (clean(line) for line in lines) if x)
+        br.replace_with("\x1e")
+    for b in el.find_all(BLOCKS):
+        b.append("\x1e")
+    return "\n".join(x for x in (re.sub(r"\s+", " ", line).strip() for line in el.get_text(" ").split("\x1e")) if x)
+
+
+def rows(html):
+    """The top-level rows of the first table of a fragment (not the rows of a table inside a cell)."""
+    t = BeautifulSoup(html, "html.parser").find("table")
+    out = []
+    for child in t.find_all(["thead", "tbody", "tr"], recursive=False) if t else []:
+        out += [child] if child.name == "tr" else child.find_all("tr", recursive=False)
+    return out
 
 
 def pdfs(el):
@@ -60,10 +74,11 @@ def pdfs(el):
 
 
 def iso(d):
-    """'07/Dec/2026' -> '2026-12-07'; None when the site wrote another form."""
-    for f in ("%d/%b/%Y", "%d/%B/%Y", "%d-%b-%Y"):
+    """'07/Dec/2026' or '25/Sep/2026 2nd sitting' -> the ISO date; None when the site wrote another form."""
+    m = re.match(r"\s*(\d{1,2})[/-]([A-Za-z]{3,9})[/-](\d{4})", d or "")
+    for f in ("%d %b %Y", "%d %B %Y"):
         try:
-            return datetime.strptime(clean(d), f).date().isoformat()
+            return datetime.strptime(" ".join(m.groups()), f).date().isoformat() if m else None
         except ValueError:
             pass
     return None
@@ -86,7 +101,7 @@ def parse_questions(html):
     """Digital Library question table -> [dict]. Columns (9): no, title ('Q.No <b>N</b>' + subject), question, category,
     member ('NAME (AC no)'), ministry, department, answer PDF, regional answer PDF."""
     out = []
-    for tr in BeautifulSoup(html, "html.parser").select("table tbody tr"):
+    for tr in rows(html):
         td = tr.find_all("td", recursive=False)
         if len(td) < 9:
             continue
@@ -108,7 +123,7 @@ def parse_questions(html):
 def parse_items(html):
     """List of business / papers laid table -> [{row, text, pdfs}]: one per numbered row ('4.1.2')."""
     out = []
-    for tr in BeautifulSoup(html, "html.parser").find_all("tr"):
+    for tr in rows(html):
         td = tr.find_all("td", recursive=False)
         if len(td) < 2:
             continue

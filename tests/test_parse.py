@@ -15,6 +15,7 @@ def test_dates_in_english_give_iso_dates():
     ds = crawl.parse_dates(json.loads(page("hp-dates.json")))
     assert ds[0] == (2247, "21/Nov/2026") and len(ds) == 6
     assert crawl.iso("21/Nov/2026") == "2026-11-21" and crawl.iso("21 नवम्बर, 2026") is None
+    assert crawl.iso("25/Sep/2026 2nd sitting") == "2026-09-25" and crawl.iso("") is None and crawl.iso("31/Feb/2026") is None
 
 
 def test_hp_questions_all_types():
@@ -71,3 +72,11 @@ def test_session_order_newest_first():
     s = [[1957, 6, "Territorial Council"], [13, 9, "a"], [14, 12, "b"], [14, 13, "c"], [12, 1, "d"]]
     assert discover.order(s) == [[14, 13, "c"], [14, 12, "b"], [13, 9, "a"], [12, 1, "d"], [1957, 6, "Territorial Council"]]
 
+
+
+def test_a_table_inside_a_question_stays_in_its_text():
+    qs = crawl.parse_questions(page("as-questions-nested.html"))
+    assert [q["question_no"] for q in qs] == ["41", "40"]                   # not the rows of the inner table
+    q = qs[1]
+    assert q["member"] == "Abdur Rahim Ahmed" and q["department"] == "Election" and q["question_type"] == "UnStarred Questions"
+    assert "মৃত্যু-ৰ বাবে কর্তন" in q["question"] and q["question"].endswith("কৰিবনে?")
