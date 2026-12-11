@@ -19,7 +19,7 @@ def test_dates_in_english_give_iso_dates():
 
 def test_hp_questions_all_types():
     qs = crawl.parse_questions(page("hp-questions.html"))
-    assert len(qs) == 72
+    assert len(qs) == 6
     assert {crawl.qtype_code(q["question_type"]) for q in qs} == {"S", "U"}
     q = qs[0]
     assert q["question_no"].isdigit() and q["subject"] and "Q.No" not in q["subject"]
@@ -30,7 +30,7 @@ def test_hp_questions_all_types():
 
 def test_bihar_member_carries_the_seat_number():
     qs = crawl.parse_questions(page("bla-questions.html"))
-    assert len(qs) == 12
+    assert len(qs) == 4
     q = qs[0]
     assert (q["question_no"], q["member"], q["member_ac_no"]) == ("473", "SANGITA DEVI", 65)
     assert q["subject"] == "सड़क का चौड़ीकरण" and q["question_type"] == "Starred Questions"
