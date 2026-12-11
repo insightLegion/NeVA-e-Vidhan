@@ -5,7 +5,6 @@ name: check
 # Nothing reaches the real hub. Run it by hand too: Actions -> check -> Run workflow.
 on:
   push:
-    branches-ignore: [data]     # the data branch holds only record files (scrape workflow)
   pull_request:
   workflow_dispatch:
 

@@ -107,7 +107,7 @@ python -m venv ~/.venvs/neva && ~/.venvs/neva/bin/pip install -r requirements.tx
 ~/.venvs/neva/bin/python crawl.py --local hpvs 14 13          # one session, records to stdout
 ```
 
-The `check` workflow runs the tests and the scrape-check on every push (not on the `data` branch).
+The `check` workflow runs the tests and the scrape-check on every push.
 
 ## Decisions
 
