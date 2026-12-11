@@ -143,10 +143,16 @@ python -m venv ~/.venvs/neva && ~/.venvs/neva/bin/pip install -r requirements.tx
   "scrape-hub-client @ git+https://github.com/s1d-labs/runner@sdk-stable#subdirectory=sdk"
 ~/.venvs/neva/bin/python -m pytest tests -q                  # parsers, on saved pages
 ~/.venvs/neva/bin/scrape-check --items 1 --project neva-hpvs  # setup and one session against a local stand-in hub
+~/.venvs/neva/bin/scrape-check --items 3 --timeout 1500 --project neva-hpvs  # three sessions: give a longer time budget
 ~/.venvs/neva/bin/python crawl.py --local hpvs 14 13          # one session, records to stdout
 ```
 
 The `check` workflow runs the tests and the scrape-check on every push.
+
+- A Himachal session took 253 s to 281 s in the check.
+- With the default budget (600 s), the task stops new claims after 400 s. So `--items 3` needs `--timeout 1500`.
+- The check with `--items 3 --timeout 1500` passed on 2026-12-11 (commit 1300a5d): 0 failed, 0 warnings.
+  It stored 3,012 records of 3 sessions. The rerun stored the same 3,012 ids.
 
 ## Decisions
 
@@ -154,7 +160,7 @@ The `check` workflow runs the tests and the scrape-check on every push.
 |---|---|---|
 | 2026-12-11 | Read the Digital Library question list per sitting, not the "Questions" page. | It gives all question types in one call, with English member, ministry and department names. |
 | 2026-12-11 | Switch each session to English. | Dates become "07/Dec/2026" in every house. The text of the questions does not change. |
-| 2026-12-11 | One crawl item = one session. One docs item = one sitting. | A session takes 1 to 10 minutes. The PDFs of one session can take hours. |
+| 2026-12-11 | One crawl item = one session. One docs item = one sitting. | A session takes about 2 minutes on average, and not more than about 19 minutes (raj 1-5, 84 sittings; estimate). The PDFs of one session can take hours. |
 | 2026-12-11 | PDFs in their own project (target `cms.neva.gov.in`). | All houses keep their PDFs on that one host. One project caps the workers on it. |
 | 2026-12-11 | No proxy. | The house sites answer from Germany (the box) and from GitHub runners (the `check` workflow and the pilot, 2026-12-11). |
 | 2026-12-11 | The question fields have the names of the parliament families: `number`, `type`, `members`, `subject`, `question_text`, `ministry`, `pdf`, `date`. | FAMILIES.md gives `parliament-ls` and `parliament-rs` as the model for the record shape. With the same names, one query can read the three sources. |

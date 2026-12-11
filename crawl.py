@@ -28,7 +28,9 @@ from scrape_hub_client import HubClient, LocalHub, stop_flag, timed_get
 PROJECT = os.environ.get("SCRAPE_POOL_PROJECT", "")
 DOCS = False                                         # True for the `docs` task (python crawl.py docs)
 BUDGET = float(os.environ.get("SCRAPE_MAX_HOURS", "1")) * 3600
-DEADLINE = time.time() + BUDGET - min(900, BUDGET / 3)  # no new claim in the last 15 min: a long session takes ~10 min
+# No new claim in the last 15 min. One crawl item, raj 1-5 (84 sittings, ~19 min), is longer: a cut item sends no
+# records, and the hub gives it to a new run after 5 min.
+DEADLINE = time.time() + BUDGET - min(900, BUDGET / 3)
 UA = "s1d-labs scraper (https://github.com/s1d-labs)"
 LANG_EN = "7C4F28F6-02FC-4627-993D-E255037531AD"      # the same GUID on every house site (checked on 6 hosts, 2026-12-11)
 
