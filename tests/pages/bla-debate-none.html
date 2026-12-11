@@ -1,0 +1,17 @@
+
+
+    <h1 class="py-md-5 py-3 text-center">कोई रिकॉर्ड नहीं मिला..</h1>  
+
+<!-- For DataTable -->
+<link rel="stylesheet" href="/2024/js/datatable/dataTables.bootstrap5.min.css">
+<script src="/2024/js/datatable/jquery.dataTables.min.js"></script>
+<script src="/2024/js/datatable/dataTables.bootstrap5.min.js"></script>
+
+<script>
+    $(document).ready(function () {
+        $('#tblDataList').DataTable({
+            "lengthMenu": [[10, 25, 50, 100, -1], [10, 25, 50, 100, "All"]],
+            "pageLength": 25
+        });
+    });
+</script>
