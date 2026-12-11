@@ -71,6 +71,8 @@ def test_session_order_newest_first():
     import discover
     s = [[1957, 6, "Territorial Council"], [13, 9, "a"], [14, 12, "b"], [14, 13, "c"], [12, 1, "d"]]
     assert discover.order(s) == [[14, 13, "c"], [14, 12, "b"], [13, 9, "a"], [12, 1, "d"], [1957, 6, "Territorial Council"]]
+    # Assam lists session 14-2 twice, with two names: one queue item, so one entry
+    assert discover.order([[14, 2, "Budget Session (2019)"], [14, 2, "February Session 2019"]]) == [[14, 2, "Budget Session (2019)"]]
 
 
 

@@ -121,9 +121,9 @@ Run 48724326702 of neva-data read the newest session of each of the 36 houses. A
 
 | Item | Value | Source |
 |---|---|---|
-| Sessions | 2,404 (439 with no sitting) | `houses.json`, and the dates call for each session |
-| Sittings | 20,599 | the same calls |
-| Requests | 89,608: 3 for each session, 4 for each sitting | calculation |
+| Sessions | 2,403 (439 with no sitting; Assam lists one session twice, which counts once) | `houses.json`, and the dates call for each session |
+| Sittings | 20,585 | the same calls |
+| Requests | 89,549: 3 for each session, 4 for each sitting | calculation |
 | Crawl time | about 85 hours (3.41 s for each request) | pilot |
 | Longest houses | raj 11 hours, gujarat 10.5 hours, hpvs 8 hours: more than one 5-hour job | calculation |
 | Files | about 1.5 to 2.3 GB | pilot bytes for each sitting, for all houses together or for each house |

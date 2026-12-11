@@ -40,8 +40,12 @@ def options(page, select_id):
 
 def order(sessions):
     """Newest first: by assembly id, then session code; ids like 1957 (Himachal's old territorial councils) last. The site's
-    default session list is not a better guide: it points to an older assembly in Chhattisgarh (checked 2026-12-11)."""
-    return sorted(sessions, key=lambda x: (x[0] >= 1000, -x[0], -x[1]))
+    default session list is not a better guide: it points to an older assembly in Chhattisgarh (checked 2026-12-11).
+    A session that the site lists twice under two names (Assam 14-2) is kept once: the site gives it the same data."""
+    once = {}
+    for x in sessions:
+        once.setdefault((x[0], x[1]), x)
+    return sorted(once.values(), key=lambda x: (x[0] >= 1000, -x[0], -x[1]))
 
 
 def house(h):
