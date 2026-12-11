@@ -8,7 +8,7 @@ Git packs these files about 6 times smaller (pilot: 11.5 MB of files = 1.9 MB pa
 A session file that exists is not read again, except the newest session of each house (new sittings and answers come there).
 An empty file = a session without sittings. Stops at NEVA_MAX_HOURS (default 5) or when OUT passes NEVA_MAX_MB (default 4500).
 
-Run: python to_files.py OUT [house ...] [--sessions N]     (exit code 1 when a session failed; the files that are done stay)
+Run: python to_files.py OUT [house ...] [--sessions N] [--part I/N]     (exit code 1 when a session failed; the files that are done stay)
 """
 import argparse
 import json
@@ -37,7 +37,9 @@ def main():
     ap.add_argument("out")
     ap.add_argument("houses", nargs="*")
     ap.add_argument("--sessions", type=int, default=0, help="at most N sessions per house, newest first (0 = all)")
+    ap.add_argument("--part", default="0/1", help="I/N: only the sessions at place I modulo N (one long house in N jobs)")
     a = ap.parse_args()
+    part, parts = map(int, a.part.split("/"))
     deadline = time.time() + float(os.environ.get("NEVA_MAX_HOURS", "5")) * 3600
     max_mb = float(os.environ.get("NEVA_MAX_MB", "4500"))
     hub, failed = LocalHub(), 0
@@ -45,7 +47,7 @@ def main():
         sessions = HOUSES.get(h, {}).get("sessions", [])
         for k, (asm, sess, name, *_) in enumerate(sessions[:a.sessions] if a.sessions else sessions):
             f = Path(a.out) / h / f"{asm}-{sess}.jsonl"
-            if f.exists() and k > 0:
+            if k % parts != part or (f.exists() and k > 0):
                 continue
             if time.time() > deadline or size_mb(a.out) > max_mb:
                 print(f"stop: {'time' if time.time() > deadline else 'size'} limit", flush=True)
