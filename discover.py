@@ -1,9 +1,11 @@
-"""Lists the sessions of every NeVA house into houses.json: {house: {"title", "sessions": [[assembly, session, name], ...]}}.
+"""Lists the sessions of every NeVA house into houses.json: {house: {"title", "sessions": [[assembly, session, name], ...]}},
+newest first.
 
 The setup workflow runs it before setup_family.py, so new sessions get queue items. A house that does not answer keeps its
 entry from the committed houses.json. About 300 requests in all, one at a time with a 1 s pause.
 Run: python discover.py [house ...]
 """
+import html
 import json
 import re
 import sys
@@ -29,14 +31,17 @@ def get(s, url, **params):
     return r
 
 
-def options(html, select_id):
-    m = re.search(r'id="' + select_id + r'"[\s\S]*?</select>', html)
-    return [int(v) for v in re.findall(r'<option[^>]*value="(\d+)"', m.group(0)) if v != "0"] if m else []
+def options(page, select_id):
+    """[(value, text)] of a <select>, without the 'Select' entry."""
+    m = re.search(r'id="' + select_id + r'"[\s\S]*?</select>', page)
+    return [(int(v), clean(html.unescape(x))) for v, x in re.findall(r'<option[^>]*value="(\d+)"[^>]*>([^<]*)', m.group(0))
+            if v != "0"] if m else []
 
 
-def order(sessions, current):
-    """Newest first: the current assembly, then the others by number; ids like 1957 (old territorial councils) last."""
-    return sorted(sessions, key=lambda x: (x[0] != current, x[0] >= 1000, -x[0], -x[1]))
+def order(sessions):
+    """Newest first: by assembly id, then session code; ids like 1957 (Himachal's old territorial councils) last. The site's
+    default session list is not a better guide: it points to an older assembly in Chhattisgarh (checked 2026-12-11)."""
+    return sorted(sessions, key=lambda x: (x[0] >= 1000, -x[0], -x[1]))
 
 
 def house(h):
@@ -45,19 +50,15 @@ def house(h):
     get(s, base(h) + "/Home/ChangeInEngCulture", lang=LANG_EN, langCulCode="en-US")
     title = clean(re.sub(r"<[^>]+>", "", (re.search(r"<title>([\s\S]*?)</title>", home) or [None, ""])[1]))
     frag = get(s, base(h) + "/Questions/FetchDataList", LstItem=0, Type=0).text
-    default = set(options(frag, "sessionLst"))           # the page opens on the sessions of the current assembly
-    sessions, current = [], None
-    for a in options(frag, "assemblyLst"):
+    sessions = []
+    for a, _ in options(frag, "assemblyLst"):
         try:
             rows = get(s, base(h) + "/Questions/SessionList", AssemblyId=a).json()
         except ValueError:                      # an assembly without sessions answers with an HTML error page
             continue
-        codes = {x.get("SessionCode") for x in rows}
-        if current is None and default and default <= codes:
-            current = a
         sessions += [[a, x["SessionCode"], clean(x["SessionName"])] for x in rows
                      if x.get("SessionCode") and not DEMO.search(x.get("SessionName") or "")]
-    return {"title": title, "current_assembly": current, "sessions": order(sessions, current)}
+    return {"title": title, "sessions": order(sessions)}
 
 
 def main(hosts):

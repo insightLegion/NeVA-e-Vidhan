@@ -66,8 +66,8 @@ def test_bucket_path_and_pdf_links():
     assert [(k, r) for _, k, r in crawl.pdf_links(rows)] == [("question", "q1"), ("paper", "p1"), ("debate", "d1")]
 
 
-def test_session_order_puts_the_current_assembly_first():
+def test_session_order_newest_first():
     import discover
     s = [[1957, 6, "Territorial Council"], [13, 9, "a"], [14, 12, "b"], [14, 13, "c"], [12, 1, "d"]]
-    assert discover.order(s, 14) == [[14, 13, "c"], [14, 12, "b"], [13, 9, "a"], [12, 1, "d"], [1957, 6, "Territorial Council"]]
-    assert discover.order(s, None)[0] == [14, 13, "c"]
+    assert discover.order(s) == [[14, 13, "c"], [14, 12, "b"], [13, 9, "a"], [12, 1, "d"], [1957, 6, "Territorial Council"]]
+
