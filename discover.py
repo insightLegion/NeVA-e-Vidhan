@@ -48,7 +48,7 @@ def house(h):
     s = requests.Session()
     home = get(s, base(h) + "/").text
     get(s, base(h) + "/Home/ChangeInEngCulture", lang=LANG_EN, langCulCode="en-US")
-    title = clean(re.sub(r"<[^>]+>", "", (re.search(r"<title>([\s\S]*?)</title>", home) or [None, ""])[1]))
+    title = clean(html.unescape(re.sub(r"<[^>]+>", "", (re.search(r"<title>([\s\S]*?)</title>", home) or [None, ""])[1])))
     frag = get(s, base(h) + "/Questions/FetchDataList", LstItem=0, Type=0).text
     sessions = []
     for a, _ in options(frag, "assemblyLst"):
