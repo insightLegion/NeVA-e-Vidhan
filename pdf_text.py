@@ -7,7 +7,9 @@ sorted by id. method: "text" (the PDF's own text), "ocr" (tesseract), "text+ocr"
 gave no PDF; "status" says why). Pages are separated by a form feed (\\f).
 
 A page goes to OCR when its own text has less than 200 letters (a scan, or a font without Unicode under a running header),
-or when it is not real text: Latin letters that are not English (old Indian fonts such as Kruti Dev give Latin letters).
+or when it is not real text: Latin letters that are not English (old Indian fonts such as Kruti Dev give Latin letters),
+or Indian-script text in the order of drawing (vowel signs before their consonant: 'িবচািৰ', drawing_order true). U+FFFD and
+doubled vowel signs of a broken font map are removed first. "v" is the version of these rules.
 OCR reads at most OCR_PAGES pages of one PDF; pages_not_read counts the others (their text is empty if it is not real).
 With --pdfs DIR the PDFs go to zip files DIR/<house>/<asm>-<sess>.<n>.zip (not more than 1.5 GB each) for the release step.
 
@@ -25,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import zipfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +36,8 @@ from pathlib import Path
 import requests
 
 import crawl
+
+V = 2                    # the version of the rules: a run reads a PDF again when its line has an older "v"
 OCR_PAGES = 100
 MAX_CHARS = 300_000
 ZIP_MAX = 1.5e9
@@ -45,8 +50,29 @@ EN = set("the of and to in is for by on with as be has have are was were which f
          "been also all their there these other may shall into crore lakh rs total".split())
 
 
+INDIC = "\u0900-\u0dff\u0600-\u06ff"                                     # Devanagari to Malayalam; Urdu
+PREBASE = "\u093f\u09bf\u09c7\u09c8\u0a3f\u0abf\u0b47\u0b48\u0bc6\u0bc7\u0bc8\u0d46\u0d47\u0d48"  # vowel signs drawn before the consonant
+ORPHAN = re.compile(rf"(?:^|[^\u0900-\u0dff\u200c\u200d])[{PREBASE}]", re.M)
+
+
 def letters(s):
     return sum(c.isalpha() for c in s)
+
+
+def indic(s):
+    return len(re.findall(f"[{INDIC}]", s))
+
+
+def fix(page):
+    """Removes U+FFFD and doubled vowel signs that a broken font map gives ('பே�ரவைைத்' -> 'பேரவைத்')."""
+    return re.sub(r"([\u0900-\u0dff])\1+", lambda m: m.group(1) if unicodedata.category(m.group(1))[0] == "M" else m.group(0),
+                  page.replace("\ufffd", ""))
+
+
+def drawing_order(text):
+    """True when vowel signs come before their consonant (the order of drawing, not of Unicode): then they start words."""
+    n = len(ORPHAN.findall(text))
+    return n >= 3 and n > 0.002 * indic(text)
 
 
 def real_text(page):
@@ -54,9 +80,11 @@ def real_text(page):
     n = letters(page)
     if n < 40:
         return False
-    if sum(1 for c in page if "ऀ" <= c <= "෿" or "؀" <= c <= "ۿ") > 0.3 * n:   # Devanagari to Malayalam; Urdu
+    if indic(page) > 0.3 * n:
         return True
-    words = re.findall(r"[a-z]{2,}", page.lower())
+    if sum(1 for c in page if "\u00c0" <= c <= "\u024f") > 0.05 * n:      # old Indian fonts mapped to Latin-1 letters ('ªõOf´')
+        return False
+    words = re.findall(r"[^\W\d_]+", page.lower())
     return sum(w in EN for w in words) > 0.15 * len(words)
 
 
@@ -74,19 +102,22 @@ def ocr(pdf, page, lang):
 def read_pdf(path, lang, pool):
     """(fields, text) of one PDF file."""
     m = re.search(rb"Pages:\s+(\d+)", run("pdfinfo", path))
-    pages = run("pdftotext", "-layout", "-enc", "UTF-8", path, "-").decode("utf-8", "replace").split("\f")[:int(m.group(1)) if m else None]
-    # OCR for a page with less than 200 letters (a scan with a running header) or with text that is not real text
-    bad = [i for i, p in enumerate(pages) if letters(p) < 200 or not real_text(p)]
+    text = run("pdftotext", "-layout", "-enc", "UTF-8", path, "-").decode("utf-8", "replace")
+    pages = [fix(p) for p in text.split("\f")[:int(m.group(1)) if m else None]]
+    drawn = drawing_order(text)
+    # OCR for a page with less than 200 letters (a scan with a running header), with text that is not real text, or with
+    # Indian-script text in the order of drawing
+    bad = [i for i, p in enumerate(pages) if letters(p) < 200 or not real_text(p) or (drawn and indic(p) > 50)]
     todo, n_ocr = bad[:OCR_PAGES], 0
     for i, t in zip(todo, pool.map(lambda i: ocr(path, i + 1, lang), todo)):
-        if not real_text(pages[i]) or letters(t) > letters(pages[i]):
+        if drawn and t.strip() or not real_text(pages[i]) or letters(t) > letters(pages[i]):
             pages[i], n_ocr = t, n_ocr + 1
     for i in bad[OCR_PAGES:]:
         pages[i] = pages[i] if real_text(pages[i]) else ""          # no Kruti Dev letters in the text
     n_text = len(pages) - n_ocr - len(bad[OCR_PAGES:])
     method = "+".join(x for x, n in (("text", n_text), ("ocr", n_ocr)) if n) or "none"
     return {"pages": len(pages), "pages_text": n_text, "pages_ocr": n_ocr, "pages_not_read": len(bad[OCR_PAGES:]),
-            "method": method}, "\f".join(p.strip() for p in pages)
+            "method": method, "drawing_order": drawn}, "\f".join(p.strip() for p in pages)
 
 
 class Zips:
@@ -113,7 +144,7 @@ def session(s, pool, house, f, out, pdfs, deadline):
     """Reads the PDFs of one session file that the folder `out` does not have yet. Returns the count of refused requests in a row."""
     rows = [(d["id"], d) for d in map(json.loads, f.open(encoding="utf-8"))]
     have = {d["id"]: d for g in sorted(out.glob("*.jsonl")) for d in map(json.loads, g.open(encoding="utf-8"))}
-    todo = [x for x in crawl.pdf_links(rows) if have.get(x[0], {}).get("method", "missing") == "missing"]
+    todo = [x for x in crawl.pdf_links(rows) if have.get(x[0], {}).get("method", "missing") == "missing" or have[x[0]].get("v", 1) < V]
     if not todo:
         return 0
     zips, refused, lang = Zips(pdfs / house, f.stem) if pdfs else None, 0, "+".join(dict.fromkeys([LANG.get(house, "eng"), "eng"]))
@@ -126,7 +157,7 @@ def session(s, pool, house, f, out, pdfs, deadline):
             except requests.RequestException as e:
                 r, err = None, type(e).__name__
             time.sleep(2)
-            rec = {"id": url, "kind": kind, "record": rid}
+            rec, new = {"id": url, "kind": kind, "record": rid, "v": V}, have.get(url, {}).get("method", "missing") == "missing"
             if r is None or r.status_code in (403, 429, 503):
                 refused += 1
                 print(f"{url}: {'no answer, ' + err if r is None else r.status_code}", flush=True)
@@ -141,7 +172,7 @@ def session(s, pool, house, f, out, pdfs, deadline):
                 fields, text = read_pdf(t.name, lang, pool)
             have[url] = {**rec, "bytes": len(r.content), "sha256": hashlib.sha256(r.content).hexdigest(), **fields,
                          "text": text[:MAX_CHARS], **({"text_cut": len(text)} if len(text) > MAX_CHARS else {})}
-            if zips:
+            if zips and new:                                                 # a PDF read again for new rules is in a zip already
                 zips.add(crawl.bucket_path(url), r.content)
     finally:
         if zips:
