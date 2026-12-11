@@ -1,0 +1,293 @@
+"""The `crawl` task of the neva family (NeVA, the National e-Vidhan Application of the state legislatures).
+
+One queue item = one session of one house: {"house", "asm", "sess", "name"}. For each sitting date of the session the task reads
+four HTML fragments that the house site's own pages load:
+  questions        /Home/DigitalLibrarySearchList?filterType=0   (all question types: question text, type, member, ministry, department, answer PDF)
+  list of business /Business/FetchDataListLobBySearch
+  papers laid      /Business/FetchDataListPapersToBeLaidBySearch
+  debates          /Business/FetchDataListVerbatimDebatesBySearch (the verbatim debate PDF of the sitting)
+The site keeps the language in the session; the task switches it to English first, so dates read "07/Dec/2026". The text of
+questions stays in the language the house wrote it in.
+
+The `docs` task (python crawl.py docs) takes one sitting {"house", "asm", "sess", "sitting", "date"}, reads the same lists and
+puts every PDF that they link in the bucket, one `document` record each. to_files.py runs the crawl without the hub.
+
+Try it without the hub: python crawl.py --local hpvs 14 13
+"""
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime
+
+import requests
+from bs4 import BeautifulSoup
+from scrape_hub_client import HubClient, LocalHub, stop_flag, timed_get
+
+PROJECT = os.environ.get("SCRAPE_POOL_PROJECT", "")
+DOCS = False                                         # True for the `docs` task (python crawl.py docs)
+BUDGET = float(os.environ.get("SCRAPE_MAX_HOURS", "1")) * 3600
+# No new claim in the last 15 min. One crawl item, raj 1-5 (84 sittings, ~19 min), is longer: a cut item sends no
+# records, and the hub gives it to a new run after 5 min.
+DEADLINE = time.time() + BUDGET - min(900, BUDGET / 3)
+UA = "s1d-labs scraper (https://github.com/s1d-labs)"
+LANG_EN = "7C4F28F6-02FC-4627-993D-E255037531AD"      # the same GUID on every house site (checked on 6 hosts, 2026-12-11)
+
+
+class Unreachable(Exception):
+    """The site did not answer, or refused (403/429/503): the item fails and the hub retries it later."""
+
+
+def base(house):
+    return f"https://{house}.neva.gov.in"
+
+
+def clean(s):
+    return re.sub(r"[ \t\r\f\v ]+", " ", s or "").strip()
+
+
+BLOCKS = ["p", "div", "tr", "li", "table", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+
+def text(el):
+    """Text of a cell, one line per paragraph, table row or <br> (a table inside a question stays in its text). Line breaks
+    of the HTML source are spaces."""
+    if el is None:
+        return ""
+    for br in el.find_all("br"):
+        br.replace_with("\x1e")
+    for b in el.find_all(BLOCKS):
+        b.append("\x1e")
+    return "\n".join(x for x in (re.sub(r"\s+", " ", line).strip() for line in el.get_text(" ").split("\x1e")) if x)
+
+
+def rows(html):
+    """The top-level rows of the first table of a fragment (not the rows of a table inside a cell)."""
+    t = BeautifulSoup(html, "html.parser").find("table")
+    out = []
+    for child in t.find_all(["thead", "tbody", "tr"], recursive=False) if t else []:
+        out += [child] if child.name == "tr" else child.find_all("tr", recursive=False)
+    return out
+
+
+def pdfs(el):
+    return [a["href"].strip() for a in el.find_all("a", href=True) if ".pdf" in a["href"].lower()] if el else []
+
+
+def iso(d):
+    """'07/Dec/2026' or '25/Sep/2026 2nd sitting' -> the ISO date; None when the site wrote another form."""
+    m = re.match(r"\s*(\d{1,2})[/-]([A-Za-z]{3,9})[/-](\d{4})", d or "")
+    for f in ("%d %b %Y", "%d %B %Y"):
+        try:
+            return datetime.strptime(" ".join(m.groups()), f).date().isoformat() if m else None
+        except ValueError:
+            pass
+    return None
+
+
+def parse_dates(js):
+    """SessionChangeNew JSON -> [(sitting_id, date_text)] without the 'Select' entry."""
+    return [(d["SessionDateId"], clean(d["SessionDate"])) for d in js if d.get("SessionDateId")]
+
+
+QTYPE = {"starred": "S", "unstarred": "U", "short notice": "SN"}
+
+
+def qtype_code(cat):
+    c = clean(cat).lower().replace("questions", "").replace("question", "").strip()
+    return QTYPE.get(c) or re.sub(r"[^a-z0-9]+", "", c) or "X"
+
+
+TYPE = {"S": "STARRED", "U": "UNSTARRED", "SN": "SHORT NOTICE"}
+
+
+def parse_questions(html):
+    """Digital Library question table -> [dict] with the field names of the parliament families (number, type, members,
+    subject, question_text, ministry, pdf). Columns (9): no, title ('Q.No <b>N</b>' + subject), question, category,
+    member ('NAME (AC no)'), ministry, department, answer PDF, regional answer PDF."""
+    out = []
+    for tr in rows(html):
+        td = tr.find_all("td", recursive=False)
+        if len(td) < 9:
+            continue
+        b = td[1].find("b")
+        qno = clean(b.get_text()) if b else ""
+        if b:
+            b.extract()
+        subject = re.sub(r"^\s*Q\.?\s*No\.?\s*", "", text(td[1])).strip()
+        member = clean(td[4].get_text(" "))
+        m = re.match(r"^(.*?)\s*\((\d{1,3})\)\s*$", member)
+        qtype = clean(td[3].get_text(" "))
+        out.append({"row": clean(td[0].get_text()), "number": int(qno) if qno.isdigit() else (qno or None),
+                    "subject": subject, "question_text": text(td[2]), "type": TYPE.get(qtype_code(qtype), qtype),
+                    "members": [m.group(1) if m else member] if member else [], "member_ac_no": int(m.group(2)) if m else None,
+                    "ministry": clean(td[5].get_text(" ")), "department": clean(td[6].get_text(" ")),
+                    "pdf": (pdfs(td[7]) or [None])[0], "pdf_regional": (pdfs(td[8]) or [None])[0]})
+    return out
+
+
+def parse_items(html):
+    """List of business / papers laid table -> [{row, text, pdfs}]: one per numbered row ('4.1.2')."""
+    out = []
+    for tr in rows(html):
+        td = tr.find_all("td", recursive=False)
+        if len(td) < 2:
+            continue
+        out.append({"row": clean(td[0].get_text()), "text": text(td[1]), "pdfs": [p for c in td[2:] for p in pdfs(c)]})
+    return out
+
+
+def parse_pdf_links(html):
+    """Unique PDF links of a fragment (the verbatim debate of a sitting), in page order."""
+    return list(dict.fromkeys(pdfs(BeautifulSoup(html, "html.parser"))))
+
+
+def get(hub, s, url, params=None, optional=False):
+    """Page text; None for an optional page the house does not serve (HTTP 404/500). Raises Unreachable on no answer or refusal."""
+    r = timed_get(hub, s, url, params=params, timeout=60, headers={"User-Agent": UA})
+    time.sleep(max(2.0, hub.settings.get("delay_ms", 2000) / 1000))
+    if r is None or r.status_code in (403, 429, 503) or (r.status_code != 200 and not optional):
+        raise Unreachable(f"{url.split('.gov.in')[-1]}: {'no answer' if r is None else r.status_code}")
+    if r.status_code != 200:
+        return None
+    r.encoding = "utf-8"
+    return r.text
+
+
+def english(hub, s, house):
+    get(hub, s, base(house) + "/")
+    get(hub, s, base(house) + "/Home/ChangeInEngCulture", {"lang": LANG_EN, "langCulCode": "en-US"})
+
+
+def sitting_records(hub, s, house, asm, sess, did, dtext, name=""):
+    """[(record_id, data)] of one sitting: its questions, business, papers and debates, then the 'sitting' record itself."""
+    B, q = base(house), {"AssId": asm, "SessId": sess, "SessDateId": did}
+    common = {"house": house, "assembly_id": asm, "session_id": sess, "session_name": name,
+              "sitting_id": did, "date": iso(dtext), "date_text": dtext}
+    pre = f"{house}/{asm}/{sess}/{did}"
+    out, seen = [], set()
+    qs = parse_questions(get(hub, s, B + "/Home/DigitalLibrarySearchList",
+                             {"AssId": asm, "SessId": sess, "filterType": 0, "sesiondatetid": did, "searchText": ""}))
+    for x in qs:
+        rid = f"{pre}/q/{qtype_code(x['type'])}{x['number'] if x['number'] is not None else 'r' + x['row']}"
+        rid = rid if rid not in seen else f"{rid}-r{x['row']}"
+        seen.add(rid)
+        out.append((rid, {"kind": "question", **common, **x}))
+    counts = {"questions": len(qs)}
+    for kind, path in (("business", "/Business/FetchDataListLobBySearch"), ("paper", "/Business/FetchDataListPapersToBeLaidBySearch")):
+        page = get(hub, s, B + path, {**q, "SessDate": ""}, optional=True)
+        rows = parse_items(page) if page else []
+        for k, x in enumerate(rows):  # id = place in the list: the row labels repeat in some houses (Haryana, Rajasthan)
+            out.append((f"{pre}/{kind}/{k}", {"kind": kind, **common, **x}))
+        counts[kind] = len(rows) if page is not None else None
+    page = get(hub, s, B + "/Business/FetchDataListVerbatimDebatesBySearch", q, optional=True)
+    deb = parse_pdf_links(page) if page else []
+    for k, url in enumerate(deb):
+        out.append((f"{pre}/debate/{k}", {"kind": "debate", **common, "pdf": url}))
+    counts["debate"] = len(deb)
+    out.append((pre, {"kind": "sitting", **common, "counts": counts}))
+    return out
+
+
+def session_records(hub, s, p):
+    """[(record_id, data)] of one session (a crawl item): every sitting of it."""
+    house, asm, sess = p["house"], p["asm"], p["sess"]
+    english(hub, s, house)
+    js = json.loads(get(hub, s, base(house) + "/Home/SessionChangeNew", {"AssemblyId": asm, "SessionId": sess}))
+    return [r for did, dtext in parse_dates(js) for r in sitting_records(hub, s, house, asm, sess, did, dtext, p.get("name", ""))]
+
+
+def pdf_links(rows):
+    """[(url, kind, record_id)] of every PDF that the records of a sitting point to, each URL once."""
+    out = {}
+    for rid, d in rows:
+        for u in [d.get("pdf"), d.get("pdf_regional"), *d.get("pdfs", [])]:
+            if u and u.startswith("http") and u not in out:
+                out[u] = (u, d["kind"], rid)
+    return list(out.values())
+
+
+def bucket_path(url):
+    """'https://cms.neva.gov.in/NeVA/HPVS/FileStructures//PaperLaid/14/13/Signed/x.pdf' -> 'pdf/HPVS/FileStructures/PaperLaid/14/13/Signed/x.pdf'."""
+    path = re.sub(r"^https?://[^/]+/(?:NeVA/)?", "", url.split("?")[0])
+    return "pdf/" + "/".join(re.sub(r"[^A-Za-z0-9._-]", "_", seg) for seg in path.split("/") if seg not in ("", ".", ".."))
+
+
+def sitting_docs(hub, s, p):
+    """(records, n_pdf) of one docs item: the sitting's PDFs into the bucket, one 'document' record each."""
+    house, asm, sess, did = p["house"], p["asm"], p["sess"], p["sitting"]
+    english(hub, s, house)
+    rows = sitting_records(hub, s, house, asm, sess, did, p.get("date", ""))
+    out, batch = [], []
+    for url, kind, rid in pdf_links(rows):
+        r = timed_get(hub, s, url, timeout=120, headers={"User-Agent": UA})
+        time.sleep(max(2.0, hub.settings.get("delay_ms", 2000) / 1000))
+        if r is None or r.status_code in (403, 429, 503):
+            raise Unreachable(f"pdf: {'no answer' if r is None else r.status_code}")
+        if r.status_code != 200 or not r.content.startswith(b"%PDF"):
+            hub.failure("pdf_missing", url, f"HTTP {r.status_code}, {len(r.content)} bytes", record=rid)
+            continue
+        batch.append((bucket_path(url), r.content, "application/pdf", url, kind, rid))
+        if len(batch) >= 20:
+            out += upload(hub, batch, p)
+            batch = []
+    return out + upload(hub, batch, p)
+
+
+def upload(hub, batch, p):
+    if not batch:
+        return []
+    done = hub.upload_many([(path, body, ct) for path, body, ct, *_ in batch])
+    return [(f"doc/{f['path']}", {"kind": "document", "house": p["house"], "assembly_id": p["asm"], "session_id": p["sess"],
+                                  "sitting_id": p["sitting"], "date": iso(p.get("date", "")), "url": url, "of": kind,
+                                  "record": rid, "key": f["key"], "bytes": f["bytes"], "sha256": f["sha256"]})
+            for f, (_, _, _, url, kind, rid) in zip(done, batch)]
+
+
+def local(house, asm, sess):
+    hub = LocalHub()
+    rows = session_records(hub, requests.Session(), {"house": house, "asm": int(asm), "sess": int(sess)})
+    for rid, data in rows:
+        print(json.dumps({"record_id": rid, "data": data}, ensure_ascii=False))
+    print(f"{len(rows)} records, counters {hub.counts}", file=sys.stderr)
+
+
+def main():
+    stop = stop_flag()
+    hub = HubClient(PROJECT, job_index=int(os.environ.get("SCRAPE_JOB_INDEX", "0")), total_jobs=int(os.environ.get("SCRAPE_TOTAL_JOBS", "1")))
+    try:
+        while time.time() < DEADLINE and not stop.is_set():
+            if hub.settings.get("paused"):
+                time.sleep(30)
+                continue
+            items = hub.claim(1, steal=True, retry_failed=True)
+            if not items and hub.settings.get("paused"):  # the claim answer carries the pause: wait, the queue is not empty
+                time.sleep(10)
+                continue
+            if not items:
+                break
+            it = items[0]
+            try:
+                rows = (sitting_docs if DOCS else session_records)(hub, requests.Session(), it["payload"])
+            except (Unreachable, ValueError) as e:      # ValueError: the dates call did not return JSON
+                hub.complete([it["key"]], "failed", error=str(e)[:200])
+                continue
+            for rid, data in rows:
+                hub.record(rid, data)
+            hub.complete([it["key"]], "done", fetched=len(rows))
+        if stop.is_set():
+            hub.close("failed", "stopped by signal")
+        else:
+            hub.close()
+    except BaseException as e:
+        hub.close("failed", f"{type(e).__name__}: {e}"[:200])
+        raise
+
+
+if __name__ == "__main__":
+    DOCS = sys.argv[1:2] == ["docs"]
+    if sys.argv[1:2] == ["--local"]:
+        local(*sys.argv[2:5])
+    else:
+        main()

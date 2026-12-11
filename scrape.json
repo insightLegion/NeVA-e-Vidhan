@@ -1,0 +1,18 @@
+{
+  "family": "neva",
+  "about": "NeVA (National e-Vidhan Application): questions and answers, list of business, papers laid and debates of the state legislatures, <house>.neva.gov.in",
+  "setup": [
+    "pip install -r requirements.txt"
+  ],
+  "tasks": {
+    "crawl": [
+      "python",
+      "crawl.py"
+    ],
+    "docs": [
+      "python",
+      "crawl.py",
+      "docs"
+    ]
+  }
+}

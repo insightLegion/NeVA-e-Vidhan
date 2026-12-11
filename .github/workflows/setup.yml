@@ -1,0 +1,38 @@
+name: setup
+
+# Lists the sessions of every NeVA house (discover.py, ~10 min), then puts this family's projects in the pool and registers its
+# health checks (setup_family.py). Weekly, and by hand after a change to family.py. `houses` limits a run to some houses (pilot).
+# The hub trusts this repo (s1d-labs/<family>) through the GitHub OIDC token; no secrets are needed.
+on:
+  workflow_dispatch:
+    inputs:
+      houses:
+        description: "only these houses, e.g. hpvs,bla (empty = all)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "30 2 * * 1"   # Monday 08:00 IST: collects the newest session of each house again
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  setup:
+    if: github.repository_owner == 's1d-labs'     # the hub trusts only s1d-labs/neva; elsewhere this job is skipped
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt "scrape-hub-client @ git+https://github.com/s1d-labs/runner@sdk-stable#subdirectory=sdk"
+      - name: List sessions (a house that does not answer keeps its committed entry)
+        run: python discover.py ${HOUSES//,/ }
+        env:
+          HOUSES: ${{ inputs.houses }}
+      - run: python setup_family.py
+        env:
+          SCRAPE_HUB_URL: https://scrape.s1d.me
+          NEVA_HOUSES: ${{ inputs.houses }}
