@@ -1,8 +1,8 @@
 """The crawl without the hub: the records of each session go to OUT/<house>/<asm>-<sess>.jsonl, one record per line
 ({"id": <record id>, ...data}), sorted by id. The record ids and fields are the ones the `crawl` task gives the hub.
 
-Use: until the family is on scrape.s1d.me, the scrape workflow keeps these files on the `data` branch of the GitHub repo
-(trideep, 2026-12-11). Keep that branch under ~1 GB. Answer PDFs are not kept here: one sitting can have 100+ MB of PDFs.
+Use: until the family is on scrape.s1d.me, the scrape workflow of the private repo insightLegion/neva-data runs this and
+commits the files there (trideep, 2026-12-11). Keep that repo under ~1 GB. No PDFs: one sitting can have 100+ MB of PDFs.
 
 A session file that exists is not read again, except the newest session of each house (new sittings and answers come there).
 An empty file = a session without sittings. Stops at NEVA_MAX_HOURS (default 5) or when OUT passes NEVA_MAX_MB (default 900).
