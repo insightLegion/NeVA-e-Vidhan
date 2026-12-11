@@ -95,13 +95,16 @@ questions act in their public role.
 The family is not on the hub yet, so nothing goes to the hub (trideep, 2026-12-11). `to_files.py` runs the same crawl without
 the hub. It writes one file per session, `<house>/<asm>-<sess>.jsonl`, one record per line (`{"id": ..., ...}`), sorted by id.
 
-- The files go to the private repo `insightLegion/neva-data`. Its `scrape` workflow checks out this repo, lists the
-  sessions of the house again (`discover.py <house>`), runs `to_files.py`, and commits the files. Start it by hand:
-  Actions, scrape, Run workflow (houses, sessions per house, and the branch of this repo).
-- The repo is private because of the copyright policy above.
+- The files go to the repo `insightLegion/neva-data`. Its `scrape` workflow checks out this repo, lists the sessions of
+  the house again (`discover.py <house>`), runs `to_files.py`, and commits the files. Start it by hand: Actions, scrape,
+  Run workflow (houses, sessions per house, and the branch of this repo).
+- `house:N` in the houses input runs one house in N jobs (`to_files.py --part I/N`: every Nth session). At most 8 jobs run
+  at once, because all house sites are one server (45.127.75.72). 8 is the hub's default limit for one target.
+- The repo is private because of the copyright policy above. trideep made it public on 2026-12-11 for the free Actions
+  time of the full run. It goes back to private when the runs end.
 - Size: GitHub asks to keep a repo under 1 GB. Git packs these files about 6 times smaller: the 11.5 MB of pilot files pack
   to 1.9 MB. `to_files.py` stops when the files pass 4,500 MB (`NEVA_MAX_MB`), about 730 MB in git. The PDFs do not go to
-  GitHub.
+  git (see "Text of the PDFs").
 - A session file that exists is not read again, except the newest session of each house. So a cut run goes on where it stopped.
 - The record ids and fields are the same as in the hub. The files can go to the hub later without a change.
 
@@ -168,18 +171,22 @@ The `check` workflow runs the tests and the scrape-check on every push.
 | 2026-12-11 | The id of a business or paper record is its place in the list, not its first cell. | The first cells repeat in some houses (Haryana: "A MINISTER"; Rajasthan: "1" under each heading, or empty). |
 | 2026-12-11 | Read the date from the start of the date text. | Some houses add words after the date ("25/Sep/2026 2nd sitting"). |
 | 2026-12-11 | Records in a private GitHub repo until the family is on the hub; no PDFs there. | trideep's instruction; the copyright policy; the 1 GB limit. |
+| 2026-12-11 | The full run goes on the Actions of neva-data. The repo is public during the run, then private again. | trideep's instruction: a public repo gets free Actions time. |
+| 2026-12-11 | At most 8 crawl jobs at once; a long house runs in 2 to 4 jobs (`house:N`). | All house sites are one IP (45.127.75.72), and 8 is the hub's default limit for one target. A job must end in 5 hours. |
+| 2026-12-11 | The text of the PDFs comes from `pdf_text.py` on GitHub runners, at most 4 jobs at once. | Lab rule: OCR runs on runners, not on the box. All PDFs are on one IP (cms.neva.gov.in, 45.127.75.73). |
+| 2026-12-11 | A PDF page keeps its own text only when it is real Unicode text. Other pages go to OCR. | NeVA PDFs have fonts without a Unicode map, old fonts (Kruti Dev, Latin-1 Tamil), broken maps and text in drawing order. |
+| 2026-12-11 | The PDFs go as zip files to the releases of neva-data (`pdf-<house>`), not to the bucket. | A release needs no key in GitHub and has no total size limit. The bucket key must not go to GitHub. |
+| 2026-12-11 | One text file for each sitting, and at most 300,000 characters of text for one PDF. | GitHub refuses files over 100 MB. A paper laid can have hundreds of pages. |
 
 ## Not done
 
 - No full run. It needs about 85 hours of crawl time (see the estimate). trideep decides where it runs: the hub (free
   minutes on a public `s1d-labs` repo), the box (`to_files.py` in tmux, then a push to neva-data), or the Actions of
   neva-data (more than the free minutes of one month).
-- The code is on the branch `neva-scraper` (pull request #1 of insightLegion/NeVA-e-Vidhan). The merge to `main` waits for
-  trideep. Until then, the scrape workflow of neva-data runs with `code_ref=neva-scraper`.
 - The family is not on scrape.s1d.me. trideep adds it: scrape.s1d.me, Runners, Families, Add a family, name `neva`. Then copy
   this code into `s1d-labs/neva` and run the setup workflow.
 - The `docs` project (PDFs) is not in `family.py`. It needs the sitting ids from the first crawl.
-- No OCR or PDF text. Some answer PDFs are scans.
+- OCR reads at most 100 pages of one PDF. The other pages of a long scan have no text (`pages_not_read`).
 - Bulletins: `/Business/FetchDataListBulletinBySearch` answers HTTP 500 in Himachal. Not collected.
 - Bills and committee reports have their own pages (`/Bill`, `/Committee`). Not collected.
 - `hla.neva.gov.in` does not answer (connection error, 2026-12-11). `mhlc.neva.gov.in` answers HTTP 500 for the session list.
