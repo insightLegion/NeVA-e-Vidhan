@@ -8,6 +8,11 @@
     "crawl": [
       "python",
       "crawl.py"
+    ],
+    "docs": [
+      "python",
+      "crawl.py",
+      "docs"
     ]
   }
 }
