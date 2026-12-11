@@ -97,8 +97,12 @@ def qtype_code(cat):
     return QTYPE.get(c) or re.sub(r"[^a-z0-9]+", "", c) or "X"
 
 
+TYPE = {"S": "STARRED", "U": "UNSTARRED", "SN": "SHORT NOTICE"}
+
+
 def parse_questions(html):
-    """Digital Library question table -> [dict]. Columns (9): no, title ('Q.No <b>N</b>' + subject), question, category,
+    """Digital Library question table -> [dict] with the field names of the parliament families (number, type, members,
+    subject, question_text, ministry, pdf). Columns (9): no, title ('Q.No <b>N</b>' + subject), question, category,
     member ('NAME (AC no)'), ministry, department, answer PDF, regional answer PDF."""
     out = []
     for tr in rows(html):
@@ -112,11 +116,12 @@ def parse_questions(html):
         subject = re.sub(r"^\s*Q\.?\s*No\.?\s*", "", text(td[1])).strip()
         member = clean(td[4].get_text(" "))
         m = re.match(r"^(.*?)\s*\((\d{1,3})\)\s*$", member)
-        out.append({"row": clean(td[0].get_text()), "question_no": qno, "subject": subject, "question": text(td[2]),
-                    "question_type": clean(td[3].get_text(" ")), "member": m.group(1) if m else member,
-                    "member_ac_no": int(m.group(2)) if m else None, "ministry": clean(td[5].get_text(" ")),
-                    "department": clean(td[6].get_text(" ")), "answer_pdf": (pdfs(td[7]) or [None])[0],
-                    "answer_regional_pdf": (pdfs(td[8]) or [None])[0]})
+        qtype = clean(td[3].get_text(" "))
+        out.append({"row": clean(td[0].get_text()), "number": int(qno) if qno.isdigit() else (qno or None),
+                    "subject": subject, "question_text": text(td[2]), "type": TYPE.get(qtype_code(qtype), qtype),
+                    "members": [m.group(1) if m else member] if member else [], "member_ac_no": int(m.group(2)) if m else None,
+                    "ministry": clean(td[5].get_text(" ")), "department": clean(td[6].get_text(" ")),
+                    "pdf": (pdfs(td[7]) or [None])[0], "pdf_regional": (pdfs(td[8]) or [None])[0]})
     return out
 
 
@@ -157,13 +162,13 @@ def sitting_records(hub, s, house, asm, sess, did, dtext, name=""):
     """[(record_id, data)] of one sitting: its questions, business, papers and debates, then the 'sitting' record itself."""
     B, q = base(house), {"AssId": asm, "SessId": sess, "SessDateId": did}
     common = {"house": house, "assembly_id": asm, "session_id": sess, "session_name": name,
-              "sitting_id": did, "sitting_date": iso(dtext), "sitting_date_text": dtext}
+              "sitting_id": did, "date": iso(dtext), "date_text": dtext}
     pre = f"{house}/{asm}/{sess}/{did}"
     out, seen = [], set()
     qs = parse_questions(get(hub, s, B + "/Home/DigitalLibrarySearchList",
                              {"AssId": asm, "SessId": sess, "filterType": 0, "sesiondatetid": did, "searchText": ""}))
     for x in qs:
-        rid = f"{pre}/q/{qtype_code(x['question_type'])}{x['question_no'] or 'r' + x['row']}"
+        rid = f"{pre}/q/{qtype_code(x['type'])}{x['number'] if x['number'] is not None else 'r' + x['row']}"
         rid = rid if rid not in seen else f"{rid}-r{x['row']}"
         seen.add(rid)
         out.append((rid, {"kind": "question", **common, **x}))
@@ -195,7 +200,7 @@ def pdf_links(rows):
     """[(url, kind, record_id)] of every PDF that the records of a sitting point to, each URL once."""
     out = {}
     for rid, d in rows:
-        for u in [d.get("answer_pdf"), d.get("answer_regional_pdf"), d.get("pdf"), *d.get("pdfs", [])]:
+        for u in [d.get("pdf"), d.get("pdf_regional"), *d.get("pdfs", [])]:
             if u and u.startswith("http") and u not in out:
                 out[u] = (u, d["kind"], rid)
     return list(out.values())
@@ -233,7 +238,7 @@ def upload(hub, batch, p):
         return []
     done = hub.upload_many([(path, body, ct) for path, body, ct, *_ in batch])
     return [(f"doc/{f['path']}", {"kind": "document", "house": p["house"], "assembly_id": p["asm"], "session_id": p["sess"],
-                                  "sitting_id": p["sitting"], "sitting_date": iso(p.get("date", "")), "url": url, "of": kind,
+                                  "sitting_id": p["sitting"], "date": iso(p.get("date", "")), "url": url, "of": kind,
                                   "record": rid, "key": f["key"], "bytes": f["bytes"], "sha256": f["sha256"]})
             for f, (_, _, _, url, kind, rid) in zip(done, batch)]
 

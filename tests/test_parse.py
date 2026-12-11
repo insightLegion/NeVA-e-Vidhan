@@ -21,21 +21,21 @@ def test_dates_in_english_give_iso_dates():
 def test_hp_questions_all_types():
     qs = crawl.parse_questions(page("hp-questions.html"))
     assert len(qs) == 6
-    assert {crawl.qtype_code(q["question_type"]) for q in qs} == {"S", "U"}
+    assert {q["type"] for q in qs} == {"STARRED", "UNSTARRED"}
     q = qs[0]
-    assert q["question_no"].isdigit() and q["subject"] and "Q.No" not in q["subject"]
-    assert q["question"].startswith("(क)") and "\n" in q["question"]
-    assert q["answer_pdf"].startswith("https://cms.neva.gov.in/NeVA/HPVS/FileStructures//PaperLaid/14/13/")
-    assert q["member"] and q["ministry"] and q["department"]
+    assert isinstance(q["number"], int) and q["subject"] and "Q.No" not in q["subject"]
+    assert q["question_text"].startswith("(क)") and "\n" in q["question_text"]
+    assert q["pdf"].startswith("https://cms.neva.gov.in/NeVA/HPVS/FileStructures//PaperLaid/14/13/")
+    assert len(q["members"]) == 1 and q["ministry"] and q["department"]
 
 
 def test_bihar_member_carries_the_seat_number():
     qs = crawl.parse_questions(page("bla-questions.html"))
     assert len(qs) == 4
     q = qs[0]
-    assert (q["question_no"], q["member"], q["member_ac_no"]) == ("473", "SANGITA DEVI", 65)
-    assert q["subject"] == "सड़क का चौड़ीकरण" and q["question_type"] == "Starred Questions"
-    assert q["answer_pdf"].endswith("18_4_S_12120_V1_signed.pdf") and q["answer_regional_pdf"] is None
+    assert (q["number"], q["members"], q["member_ac_no"]) == (473, ["SANGITA DEVI"], 65)
+    assert q["subject"] == "सड़क का चौड़ीकरण" and q["type"] == "STARRED"
+    assert q["pdf"].endswith("18_4_S_12120_V1_signed.pdf") and q["pdf_regional"] is None
 
 
 def test_business_and_papers():
@@ -61,7 +61,7 @@ def test_bucket_path_and_pdf_links():
     u = "https://cms.neva.gov.in/NeVA/HPVS/FileStructures//PaperLaid/14/13/Signed/14_13_S_35818_V1_signed.pdf"
     assert crawl.bucket_path(u) == "pdf/HPVS/FileStructures/PaperLaid/14/13/Signed/14_13_S_35818_V1_signed.pdf"
     assert crawl.bucket_path("https://cms.neva.gov.in/NeVA/BR/a b/../x(1).pdf") == "pdf/BR/a_b/x_1_.pdf"
-    rows = [("q1", {"kind": "question", "answer_pdf": u, "answer_regional_pdf": None}),
+    rows = [("q1", {"kind": "question", "pdf": u, "pdf_regional": None}),
             ("p1", {"kind": "paper", "pdfs": [u, "https://cms.neva.gov.in/NeVA/HPVS/x.pdf"]}),
             ("d1", {"kind": "debate", "pdf": "https://cms.neva.gov.in/NeVA/HPVS/8.pdf"}), ("s", {"kind": "sitting"})]
     assert [(k, r) for _, k, r in crawl.pdf_links(rows)] == [("question", "q1"), ("paper", "p1"), ("debate", "d1")]
@@ -76,10 +76,10 @@ def test_session_order_newest_first():
 
 def test_a_table_inside_a_question_stays_in_its_text():
     qs = crawl.parse_questions(page("as-questions-nested.html"))
-    assert [q["question_no"] for q in qs] == ["41", "40"]                   # not the rows of the inner table
+    assert [q["number"] for q in qs] == [41, 40]                   # not the rows of the inner table
     q = qs[1]
-    assert q["member"] == "Abdur Rahim Ahmed" and q["department"] == "Election" and q["question_type"] == "UnStarred Questions"
-    assert "মৃত্যু-ৰ বাবে কর্তন" in q["question"] and q["question"].endswith("কৰিবনে?")
+    assert q["members"] == ["Abdur Rahim Ahmed"] and q["department"] == "Election" and q["type"] == "UNSTARRED"
+    assert "মৃত্যু-ৰ বাবে কর্তন" in q["question_text"] and q["question_text"].endswith("কৰিবনে?")
 
 
 def test_record_ids_are_unique_when_row_labels_repeat(monkeypatch):
@@ -93,4 +93,4 @@ def test_record_ids_are_unique_when_row_labels_repeat(monkeypatch):
     assert len(ids) == len(set(ids))
     assert [rid for rid, d in out if d["kind"] == "business"] == [f"hrla/15/8/410/business/{k}" for k in range(4)]
     assert [d["row"] for _, d in out if d["kind"] == "paper"] == ["A MINISTER", "A MINISTER", "", "3"]
-    assert out[-1] == ("hrla/15/8/410", {**out[-1][1], "kind": "sitting", "sitting_date": "2026-11-16"})
+    assert out[-1] == ("hrla/15/8/410", {**out[-1][1], "kind": "sitting", "date": "2026-11-16"})
