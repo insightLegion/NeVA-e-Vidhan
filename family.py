@@ -3,7 +3,9 @@
 houses.json (written by discover.py) lists the sessions. The newest session of each house gets the ISO week in its key, so the
 weekly setup run collects it again (new sittings, answers laid later). Older sessions are collected once.
 """
+import html
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -13,18 +15,23 @@ HOUSES = json.loads((HERE / "houses.json").read_text()) if (HERE / "houses.json"
 WEEK = "{}w{:02d}".format(*date.today().isocalendar()[:2])
 
 
+def name(title):
+    """'Welcome to Bihar Council Legislative session and proceedings | National eVidhan Application' -> 'Bihar Council'."""
+    return re.sub(r"^Welcome to |\s*Legislative session and proceedings.*$", "", html.unescape(title)).strip()
+
+
 def items(house, sessions):
     out = []
-    for k, (asm, sess, name) in enumerate(sessions):          # sessions: newest first (discover.py sorts them)
+    for k, (asm, sess, sname) in enumerate(sessions):         # sessions: newest first (discover.py sorts them)
         key = f"{asm}-{sess}" + (f"@{WEEK}" if k == 0 else "")
-        out.append({"key": key, "payload": {"house": house, "asm": asm, "sess": sess, "name": name}})
+        out.append({"key": key, "payload": {"house": house, "asm": asm, "sess": sess, "name": sname}})
     return out
 
 
 PROJECTS = [
     {
         "name": f"{FAMILY}-{h}",
-        "title": f"NeVA {h}: {v['title'][:80]}",
+        "title": f"NeVA: {name(v['title'])} ({h}.neva.gov.in)",
         "task": "crawl",
         "target": f"{h}.neva.gov.in",
         "env": {},
