@@ -1,6 +1,7 @@
 """The text of the PDFs that the records point to, for the GitHub mode (no hub). Runs on GitHub runners, not on the box.
 
-For each session file DATA/<house>/<asm>-<sess>.jsonl it writes DATA/text/<house>/<asm>-<sess>.jsonl: one line per PDF,
+For each session file DATA/<house>/<asm>-<sess>.jsonl it writes DATA/text/<house>/<asm>-<sess>/<sitting>.jsonl (a file for
+each sitting keeps each file far under GitHub's 100 MB limit): one line per PDF,
 {"id": <url>, "kind", "record", "bytes", "sha256", "pages", "pages_text", "pages_ocr", "pages_not_read", "method", "text"},
 sorted by id. method: "text" (the PDF's own text), "ocr" (tesseract), "text+ocr", "none" (no text), or "missing" (the site
 gave no PDF; "status" says why). Pages are separated by a form feed (\\f).
@@ -10,7 +11,9 @@ or when it is not real text: Latin letters that are not English (old Indian font
 OCR reads at most OCR_PAGES pages of one PDF; pages_not_read counts the others (their text is empty if it is not real).
 With --pdfs DIR the PDFs go to zip files DIR/<house>/<asm>-<sess>.<n>.zip (not more than 1.5 GB each) for the release step.
 
-A session file that exists is read again only for the PDFs that it does not have, or that were missing. Stops at NEVA_MAX_HOURS (default 5).
+At most MAX_CHARS characters of text for one PDF ("text_cut" gives the full length). Links to neva.gov.in (puddu), which
+answers only from India, are read from cms.neva.gov.in. A session is read again only for the PDFs that its text files do not
+have, or that were missing. Stops at NEVA_MAX_HOURS (default 5).
 Needs poppler-utils and tesseract-ocr with the language packs. Run: python pdf_text.py DATA house [--part I/N] [--pdfs DIR]
 """
 import argparse
@@ -23,15 +26,15 @@ import sys
 import tempfile
 import time
 import zipfile
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import requests
 
 import crawl
-from family import HOUSES
-
 OCR_PAGES = 100
+MAX_CHARS = 300_000
 ZIP_MAX = 1.5e9
 LANG = {**dict.fromkeys("hpvs raj mpla bla blc uplc upvs hrla jhla chg utkh dla".split(), "hin"), "mhla": "mar", "mhlc": "mar",
         "goa": "mar", "gujarat": "guj", "pvs": "pan", "odisha": "ori", "tripura": "ben", "wbla": "ben", "asla": "asm",
@@ -107,9 +110,9 @@ class Zips:
 
 
 def session(s, pool, house, f, out, pdfs, deadline):
-    """Reads the PDFs of one session file that `out` does not have yet. Returns the count of refused requests in a row."""
+    """Reads the PDFs of one session file that the folder `out` does not have yet. Returns the count of refused requests in a row."""
     rows = [(d["id"], d) for d in map(json.loads, f.open(encoding="utf-8"))]
-    have = {d["id"]: d for d in map(json.loads, out.open(encoding="utf-8"))} if out.exists() else {}
+    have = {d["id"]: d for g in sorted(out.glob("*.jsonl")) for d in map(json.loads, g.open(encoding="utf-8"))}
     todo = [x for x in crawl.pdf_links(rows) if have.get(x[0], {}).get("method", "missing") == "missing"]
     if not todo:
         return 0
@@ -119,7 +122,7 @@ def session(s, pool, house, f, out, pdfs, deadline):
             if time.time() > deadline or refused >= 5:
                 break
             try:
-                r = s.get(url, timeout=120, headers={"User-Agent": crawl.UA})
+                r = s.get(url.replace("://neva.gov.in/", "://cms.neva.gov.in/", 1), timeout=120, headers={"User-Agent": crawl.UA})
             except requests.RequestException as e:
                 r, err = None, type(e).__name__
             time.sleep(2)
@@ -136,17 +139,22 @@ def session(s, pool, house, f, out, pdfs, deadline):
                 t.write(r.content)
                 t.flush()
                 fields, text = read_pdf(t.name, lang, pool)
-            have[url] = {**rec, "bytes": len(r.content), "sha256": hashlib.sha256(r.content).hexdigest(), **fields, "text": text}
+            have[url] = {**rec, "bytes": len(r.content), "sha256": hashlib.sha256(r.content).hexdigest(), **fields,
+                         "text": text[:MAX_CHARS], **({"text_cut": len(text)} if len(text) > MAX_CHARS else {})}
             if zips:
                 zips.add(crawl.bucket_path(url), r.content)
     finally:
         if zips:
             zips.close()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.with_suffix(".tmp").write_text("".join(json.dumps(have[k], ensure_ascii=False, sort_keys=True) + "\n" for k in sorted(have)),
-                                           encoding="utf-8")
-        out.with_suffix(".tmp").replace(out)
-        print(f"{house} {f.stem}: {len(have)} PDFs in the text file", flush=True)
+        by = defaultdict(list)
+        for k in sorted(have):
+            by[have[k]["record"].split("/")[3]].append(have[k])          # record id: house/asm/sess/sitting/...
+        out.mkdir(parents=True, exist_ok=True)
+        for sitting, recs in by.items():
+            g = out / f"{sitting}.jsonl"
+            g.with_suffix(".tmp").write_text("".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in recs), encoding="utf-8")
+            g.with_suffix(".tmp").replace(g)
+        print(f"{house} {f.stem}: {len(have)} PDFs in {len(by)} text files", flush=True)
     return refused
 
 
@@ -161,14 +169,14 @@ def main():
     deadline = time.time() + float(os.environ.get("NEVA_MAX_HOURS", "5")) * 3600
     data, s = Path(a.data), requests.Session()
     with ThreadPoolExecutor(os.cpu_count() or 2) as pool:
-        for k, (asm, sess, *_) in enumerate(HOUSES.get(a.house, {}).get("sessions", [])):
-            f = data / a.house / f"{asm}-{sess}.jsonl"
-            if k % parts != part or not f.exists():
+        files = sorted((data / a.house).glob("*.jsonl"), key=lambda f: [-int(x) for x in f.stem.split("-")])   # newest first
+        for k, f in enumerate(files):
+            if k % parts != part:
                 continue
             if time.time() > deadline:
                 print("stop: time limit", flush=True)
                 return 0
-            if session(s, pool, a.house, f, data / "text" / a.house / f.name, a.pdfs, deadline) >= 5:
+            if session(s, pool, a.house, f, data / "text" / a.house / f.stem, a.pdfs, deadline) >= 5:
                 print("stop: the site refused 5 requests in a row", flush=True)
                 return 2
     return 0
