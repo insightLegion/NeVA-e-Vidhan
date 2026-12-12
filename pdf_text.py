@@ -140,11 +140,11 @@ class Zips:
             self.z = None
 
 
-def session(s, pool, house, f, out, pdfs, deadline):
+def session(s, pool, house, f, out, pdfs, deadline, kinds):
     """Reads the PDFs of one session file that the folder `out` does not have yet. Returns the count of refused requests in a row."""
     rows = [(d["id"], d) for d in map(json.loads, f.open(encoding="utf-8"))]
     have = {d["id"]: d for g in sorted(out.glob("*.jsonl")) for d in map(json.loads, g.open(encoding="utf-8"))}
-    todo = [x for x in crawl.pdf_links(rows) if have.get(x[0], {}).get("method", "missing") == "missing" or have[x[0]].get("v", 1) < V]
+    todo = [x for x in crawl.pdf_links(rows) if x[1] in kinds and (have.get(x[0], {}).get("method", "missing") == "missing" or have[x[0]].get("v", 1) < V)]
     if not todo:
         return 0
     zips, refused, lang = Zips(pdfs / house, f.stem) if pdfs else None, 0, "+".join(dict.fromkeys([LANG.get(house, "eng"), "eng"]))
@@ -195,6 +195,7 @@ def main():
     ap.add_argument("house")
     ap.add_argument("--part", default="0/1", help="I/N: only the sessions at place I modulo N (one house in N jobs)")
     ap.add_argument("--pdfs", type=Path, help="put the PDFs in zip files in this folder")
+    ap.add_argument("--kinds", default="question,debate", help="record kinds whose PDFs to read (business,paper: long reports)")
     a = ap.parse_args()
     part, parts = map(int, a.part.split("/"))
     deadline = time.time() + float(os.environ.get("NEVA_MAX_HOURS", "5")) * 3600
@@ -207,7 +208,7 @@ def main():
             if time.time() > deadline:
                 print("stop: time limit", flush=True)
                 return 0
-            if session(s, pool, a.house, f, data / "text" / a.house / f.stem, a.pdfs, deadline) >= 5:
+            if session(s, pool, a.house, f, data / "text" / a.house / f.stem, a.pdfs, deadline, a.kinds.split(",")) >= 5:
                 print("stop: the site refused 5 requests in a row", flush=True)
                 return 2
     return 0
